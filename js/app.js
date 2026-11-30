@@ -30,6 +30,31 @@
     { k: "braco", nome: "Braço" },
     { k: "coxa", nome: "Coxa" },
   ];
+  // Efeitos colaterais/adesão relatados a cada aplicação
+  const EFEITOS = [
+    { k: "nausea", nome: "Náusea" },
+    { k: "vomito", nome: "Vômito" },
+    { k: "constipacao", nome: "Intestino preso" },
+    { k: "diarreia", nome: "Diarreia" },
+    { k: "refluxo", nome: "Refluxo / azia" },
+    { k: "dor_abdominal", nome: "Dor abdominal" },
+    { k: "sem_apetite", nome: "Falta de apetite" },
+    { k: "fadiga", nome: "Cansaço" },
+    { k: "tontura", nome: "Tontura" },
+    { k: "reacao_local", nome: "Reação no local" },
+    { k: "esquecida", nome: "Dose esquecida" },
+  ];
+  const INTENSIDADES = { leve: "Leve", moderado: "Moderado", intenso: "Intenso" };
+  const nomeEfeito = (k) => (EFEITOS.find((e) => e.k === k) || { nome: k }).nome;
+  const listaEfeitos = (reg) => String((reg && reg.efeitos) || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const efeitosHtml = (reg) => {
+    const l = listaEfeitos(reg);
+    if (!l.length) return "";
+    const cls = reg.intensidade ? " chip--" + reg.intensidade : "";
+    return `<span class="chips">${l.map((k) => `<span class="chip${k === "esquecida" ? " chip--alerta" : cls}">${esc(nomeEfeito(k))}</span>`).join("")}` +
+      `${reg.intensidade ? `<span class="chip-int">${INTENSIDADES[reg.intensidade] || ""}</span>` : ""}</span>`;
+  };
+
   const numOuNull = (v) => (v === "" || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v));
 
   // Datas: internamente AAAA-MM-DD; na tela sempre DD/MM/AAAA.
@@ -162,8 +187,49 @@
     });
     const temMedidas = MEDIDAS.some(({ k }) => medidas[k].inicial != null);
 
-    return { regs, regsPeso, ultimo, pesoAtual, perdido, perdidoPct, doseAtual, ultimaData, dias, status, variacaoUltima, imc, metaProg, semanas, medidas, temMedidas };
+    // Dose: desde quando está na dose atual (lembrete para a equipe avaliar ajuste com o médico)
+    const comDoseAsc = regs.filter((x) => x.doseMg != null);
+    let doseDesde = p.dataInicio;
+    for (let i = comDoseAsc.length - 1; i >= 0; i--) {
+      if (comDoseAsc[i].doseMg !== doseAtual) break;
+      doseDesde = i === 0 && p.doseInicial === doseAtual ? p.dataInicio : comDoseAsc[i].data;
+    }
+    const semanasNaDose = doseDesde ? Math.max(0, Math.floor(diasEntre(doseDesde, hoje()) / 7)) : 0;
+    const revisarDose = p.ativo && doseAtual != null && doseAtual < 15 && semanasNaDose >= 4;
+
+    // Aplicação semanal: próxima = última aplicação registrada (ou início) + 7 dias
+    const ultimaAplicacao = comDoseAsc.length ? comDoseAsc[comDoseAsc.length - 1].data : p.dataInicio;
+    const proximaAplicacao = ultimaAplicacao ? addDias(ultimaAplicacao, 7) : null;
+
+    // Efeitos colaterais
+    const regsEfeitos = regs.filter((x) => listaEfeitos(x).length);
+    const contagemEfeitos = {};
+    regsEfeitos.forEach((x) => listaEfeitos(x).forEach((k) => { contagemEfeitos[k] = (contagemEfeitos[k] || 0) + 1; }));
+    const efeitoIntensoRecente = regsEfeitos.filter((x) => x.intensidade === "intenso" && diasEntre(x.data, hoje()) <= 14).pop() || null;
+
+    return {
+      regs, regsPeso, ultimo, pesoAtual, perdido, perdidoPct, doseAtual, ultimaData, dias, status, variacaoUltima, imc, metaProg, semanas,
+      medidas, temMedidas, doseDesde, semanasNaDose, revisarDose, ultimaAplicacao, proximaAplicacao, regsEfeitos, contagemEfeitos, efeitoIntensoRecente,
+    };
   }
+
+  // Lembrete por WhatsApp (abre o WhatsApp com a mensagem pronta; nada é enviado automaticamente)
+  function whatsLink(p, tipo = "pesagem") {
+    let d = String(p.telefone || "").replace(/\D/g, "");
+    if (d.length < 10) return null;
+    if (d.length <= 11) d = "55" + d.replace(/^0+/, "");
+    const nome = p.nome.trim().split(/\s+/)[0];
+    const msg = tipo === "aplicacao"
+      ? `Olá, ${nome}! Tudo bem? Passando para lembrar da sua aplicação desta semana. Depois, nos envie seu peso e conte como você está se sentindo. Qualquer dúvida, estamos à disposição!`
+      : `Olá, ${nome}! Tudo bem? Passando para lembrar da sua pesagem semanal do acompanhamento. Quando puder, nos envie seu peso de hoje e como você tem se sentido. Obrigado!`;
+    return "https://wa.me/" + d + "?text=" + encodeURIComponent(msg);
+  }
+  function botaoWhats(p, tipo, compacto = false) {
+    const link = whatsLink(p, tipo);
+    if (!link) return compacto ? "" : `<span class="hint" title="Cadastre o telefone do paciente para enviar lembretes">sem WhatsApp</span>`;
+    return `<a class="btn btn--ghost btn--sm btn--whats" href="${esc(link)}" target="_blank" rel="noopener" title="Abrir o WhatsApp com a mensagem de lembrete pronta">${ICON.whats}${compacto ? "" : "<span>WhatsApp</span>"}</a>`;
+  }
+  const diaSemana = (iso) => dt(iso).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
 
   const badge = (s) => `<span class="badge badge--${s.cls}">${s.txt}</span>`;
   const perdaHtml = (v, sufixo = " kg") => {
@@ -250,6 +316,9 @@
     search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
     scale: '<svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/></svg>',
     ruler: '<svg viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></svg>',
+    whats: '<svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.2L4 20Z"/><path d="M9 9.5c.3 2.2 2.3 4.2 4.5 4.5l1.2-1.2 2 1-.4 1.6c-3.6.4-8-4-7.6-7.6L10.3 7l1 2L10.2 10"/></svg>',
+    doc: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+    pill: '<svg viewBox="0 0 24 24"><rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><path d="m9.5 9.5 5 5"/></svg>',
     olho: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
     olhoFechado: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
   };
@@ -281,6 +350,15 @@
     const ranking = [...comPesagem].sort((a, b) => b.r.perdidoPct - a.r.perdidoPct).slice(0, 5);
     const recentes = [...Store.registros].sort((a, b) => b.data.localeCompare(a.data) || b.criadoEm.localeCompare(a.criadoEm)).slice(0, 8);
 
+    // Aplicações previstas até 7 dias à frente (inclui atrasadas)
+    const limite = addDias(hoje(), 6);
+    const aplicacoes = linhas
+      .filter((l) => l.r.proximaAplicacao && l.r.proximaAplicacao <= limite)
+      .sort((a, b) => a.r.proximaAplicacao.localeCompare(b.r.proximaAplicacao) || a.p.nome.localeCompare(b.p.nome, "pt-BR"));
+    // Atenção clínica: dose há 4+ semanas sem ajuste e efeitos intensos recentes
+    const revisar = linhas.filter((l) => l.r.revisarDose).sort((a, b) => b.r.semanasNaDose - a.r.semanasNaDose);
+    const intensos = linhas.filter((l) => l.r.efeitoIntensoRecente).sort((a, b) => b.r.efeitoIntensoRecente.data.localeCompare(a.r.efeitoIntensoRecente.data));
+
     // por público
     const grupos = {};
     linhas.forEach(({ p, r }) => {
@@ -302,6 +380,43 @@
 
       <section class="grid-2">
         <div class="card">
+          <div class="card__head"><div><h2>Aplicações desta semana</h2><p>Previsão: última aplicação registrada + 7 dias</p></div></div>
+          <div class="card__body">
+            ${aplicacoes.length ? `<div class="list">${aplicacoes.map(({ p, r }) => {
+              const d = r.proximaAplicacao, atras = d < hoje(), ehHoje = d === hoje();
+              return `<div class="list__item">
+                <span class="dia ${atras ? "dia--atras" : ehHoje ? "dia--hoje" : ""}"><small>${atras ? "atrasada" : ehHoje ? "hoje" : diaSemana(d)}</small><b>${fmtCurta(d)}</b></span>
+                <a class="grow" href="#/paciente/${esc(p.id)}"><b>${esc(p.nome)}</b><small>${mg(r.doseAtual)}${atras ? " · prevista há " + diasEntre(d, hoje()) + " dia(s)" : ""}</small></a>
+                ${botaoWhats(p, "aplicacao", true)}
+                <button class="btn btn--ghost btn--sm" data-action="registrar" data-id="${esc(p.id)}">Registrar</button>
+              </div>`;
+            }).join("")}</div>` : `<p class="muted">Nenhuma aplicação prevista para os próximos 7 dias.</p>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card__head"><div><h2>Atenção clínica</h2><p>Para a equipe revisar com o médico responsável</p></div></div>
+          <div class="card__body">
+            ${revisar.length || intensos.length ? `<div class="list">
+              ${intensos.map(({ p, r }) => `
+                <a class="list__item" href="#/paciente/${esc(p.id)}">
+                  <span class="avatar avatar--alerta">!</span>
+                  <span class="grow"><b>${esc(p.nome)}</b><small>Efeito intenso em ${fmtData(r.efeitoIntensoRecente.data)}: ${esc(listaEfeitos(r.efeitoIntensoRecente).map(nomeEfeito).join(", "))}</small></span>
+                  <span class="badge badge--late">Efeito intenso</span>
+                </a>`).join("")}
+              ${revisar.map(({ p, r }) => `
+                <a class="list__item" href="#/paciente/${esc(p.id)}">
+                  <span class="avatar">${ICON.pill}</span>
+                  <span class="grow"><b>${esc(p.nome)}</b><small>${r.semanasNaDose} semanas em ${mg(r.doseAtual)} (desde ${fmtData(r.doseDesde)})</small></span>
+                  <span class="badge badge--warn">Avaliar dose</span>
+                </a>`).join("")}
+            </div>` : `<p class="muted">Nada pendente: nenhum efeito intenso nos últimos 14 dias e nenhuma dose parada há 4+ semanas.</p>`}
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
           <div class="card__head"><div><h2>Pendentes de pesagem</h2><p>Ordenado por tempo sem registro</p></div></div>
           <div class="card__body">
             ${pendentes.length ? `<div class="list">${pendentes.slice(0, 8).map(({ p, r }) => `
@@ -309,6 +424,7 @@
                 <span class="avatar">${esc(iniciais(p.nome))}</span>
                 <a class="grow" href="#/paciente/${esc(p.id)}"><b>${esc(p.nome)}</b><small>${r.ultimaData ? "Última: " + fmtData(r.ultimaData) : "Sem pesagens desde o início"} · há ${r.dias} dias</small></a>
                 ${badge(r.status)}
+                ${botaoWhats(p, "pesagem", true)}
                 <button class="btn btn--ghost btn--sm" data-action="registrar" data-id="${esc(p.id)}">Registrar</button>
               </div>`).join("")}</div>`
               : `<p class="muted">Tudo em dia! Nenhum paciente ativo está sem pesagem nesta semana. ✅</p>`}
@@ -504,6 +620,8 @@
       `<a href="#/pacientes">← Pacientes</a>${p.publico ? " · " + esc(p.publico) : ""}${ehAdminNuvem() ? " · Responsável: " + esc(nomeResponsavel(p.responsavelId)) : ""}`,
       `<button class="btn btn--primary" data-action="registrar" data-id="${esc(p.id)}">${ICON.scale}Registrar pesagem</button>
        <button class="btn btn--ghost btn--hide-sm" data-action="registrar-medidas" data-id="${esc(p.id)}">${ICON.ruler}Medidas</button>
+       ${botaoWhats(p, "pesagem", true)}
+       <a class="btn btn--ghost" href="#/relatorio/${esc(p.id)}" title="Relatório para imprimir ou salvar em PDF">${ICON.doc}<span class="btn--hide-sm">Relatório</span></a>
        <button class="btn btn--ghost" data-action="editar-paciente" data-id="${esc(p.id)}">${ICON.edit}<span class="btn--hide-sm">Editar</span></button>
        <button class="icon-btn" data-action="excluir-paciente" data-id="${esc(p.id)}" aria-label="Excluir paciente" title="Excluir paciente">${ICON.trash}</button>`
     );
@@ -572,11 +690,13 @@
       <section class="profile">
         <div><span>Início</span><b class="num">${fmtData(p.dataInicio)}</b><small>${r.semanas} semanas de acompanhamento</small></div>
         <div><span>Peso inicial</span><b>${kg(p.pesoInicial)}</b><small>dose inicial ${mg(p.doseInicial)}</small></div>
-        <div><span>Peso atual</span><b>${kg(r.pesoAtual)}</b><small>${r.ultimaData ? "em " + fmtData(r.ultimaData) : "sem pesagens"}</small></div>
+        <div><span>Peso atual</span><b>${kg(r.pesoAtual)}</b><small>${r.ultimaData ? "em " + fmtData(r.ultimaData) : "sem pesagens"}</small><div class="mt-4">${badge(r.status)}</div></div>
         <div><span>Peso perdido</span><b>${perdaHtml(r.perdido)}</b><small>${pct(r.perdidoPct)} do peso inicial</small></div>
         <div><span>Cintura</span><b>${cint.perdido != null ? perdaHtml(cint.perdido, " cm") : cm(cint.atual)}</b>
           <small>${cint.atual != null ? (cint.perdido != null ? "atual " + cm(cint.atual) + " · início " + cm(cint.inicial) : "medida inicial") : "sem medidas"}</small></div>
-        <div><span>Dose atual</span><b>${mg(r.doseAtual)}</b><small>${badge(r.status)}</small></div>
+        <div><span>Dose atual</span><b>${mg(r.doseAtual)}</b>
+          <small>${r.doseAtual != null ? `há ${r.semanasNaDose} semana(s) nesta dose` : "sem dose registrada"}${r.proximaAplicacao && p.ativo ? ` · próxima aplicação ${fmtData(r.proximaAplicacao)}` : ""}</small>
+          ${r.revisarDose ? `<div class="mt-4"><span class="badge badge--warn" title="Lembrete para a equipe revisar com o médico responsável">Avaliar ajuste de dose</span></div>` : ""}</div>
         <div><span>${p.pesoMeta ? "Meta" : "IMC"}</span>
           ${p.pesoMeta
             ? `<b>${kg(p.pesoMeta)}</b><small>${r.metaProg != null ? Math.round(r.metaProg * 100) + "% do caminho" : "—"}</small>${r.metaProg != null ? `<div class="progress" role="progressbar" aria-valuenow="${Math.round(r.metaProg * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${r.metaProg * 100}%"></i></div>` : ""}`
@@ -591,13 +711,15 @@
 
       ${cardMedidas}
 
+      ${cardEfeitos(p, r)}
+
       <section class="card">
         <div class="card__head"><div><h2>Histórico de pesagens</h2><p>${r.regsPeso.length} pesagem(ns)</p></div>
           <button class="btn btn--ghost btn--sm" data-action="registrar" data-id="${esc(p.id)}">${ICON.plus}Adicionar</button></div>
         <div class="card__body" style="padding:12px 0 0">
           <div class="table-wrap">
             <table class="table-cards">
-              <thead><tr><th>Data</th><th>Semana</th><th class="r">Peso</th><th class="r">Variação</th><th class="r">Total perdido</th><th class="r">Cintura</th><th class="r">Dose</th><th>Observação</th><th></th></tr></thead>
+              <thead><tr><th>Data</th><th>Semana</th><th class="r">Peso</th><th class="r">Variação</th><th class="r">Total perdido</th><th class="r">Cintura</th><th class="r">Dose</th><th>Efeitos / observação</th><th></th></tr></thead>
               <tbody>
                 ${hist.map(({ reg, variacao, total, semana }) => `
                   <tr>
@@ -608,7 +730,7 @@
                     <td data-label="Total perdido" class="r num">${perdaHtml(total)}</td>
                     <td data-label="Cintura" class="r num">${cm(reg.cintura)}</td>
                     <td data-label="Dose" class="r num">${mg(reg.doseMg)}</td>
-                    <td data-label="Observação" class="c-full">${reg.observacao ? esc(reg.observacao) : '<span class="muted">—</span>'}</td>
+                    <td data-label="Efeitos / observação" class="c-full">${efeitosHtml(reg)}${reg.observacao ? esc(reg.observacao) : efeitosHtml(reg) ? "" : '<span class="muted">—</span>'}</td>
                     <td class="r c-full" style="white-space:nowrap">
                       <button class="icon-btn" data-action="editar-registro" data-id="${esc(reg.id)}" aria-label="Editar pesagem de ${fmtData(reg.data)}">${ICON.edit}</button>
                       <button class="icon-btn" data-action="excluir-registro" data-id="${esc(reg.id)}" aria-label="Excluir pesagem de ${fmtData(reg.data)}">${ICON.trash}</button>
@@ -640,6 +762,115 @@
     graficoAtual = () => {
       desenharGrafico($("#grafico"), pontos, p.pesoMeta, "kg");
       desenharGrafico($("#graficoCintura"), pontosCintura, null, "cm");
+    };
+    graficoAtual();
+  }
+
+  // Quadro de efeitos colaterais (ficha e relatório)
+  function cardEfeitos(p, r, paraRelatorio = false) {
+    const total = r.regs.length;
+    const contagem = Object.entries(r.contagemEfeitos).sort((a, b) => b[1] - a[1]);
+    const recentes = [...r.regsEfeitos].reverse().slice(0, paraRelatorio ? 12 : 6);
+    return `
+      <section class="card">
+        <div class="card__head"><div><h2>Efeitos colaterais e adesão</h2><p>Relatados nas aplicações${total ? ` · ${r.regsEfeitos.length} de ${total} registro(s) com algum efeito` : ""}</p></div>
+          ${paraRelatorio ? "" : `<button class="btn btn--ghost btn--sm" data-action="registrar-efeitos" data-id="${esc(p.id)}">${ICON.plus}Registrar efeitos</button>`}</div>
+        <div class="card__body stack">
+          ${!contagem.length ? `<p class="muted">Nenhum efeito registrado. Ao registrar a pesagem, use a aba <b>Efeitos</b> para anotar o que o paciente relatou.</p>` : `
+          <div class="barras">${contagem.map(([k, n]) => `
+            <div class="barra"><span>${esc(nomeEfeito(k))}</span><div class="barra__trilho"><i style="width:${Math.round((n / Math.max(total, 1)) * 100)}%"></i></div><b class="num">${n}×</b></div>`).join("")}
+          </div>
+          <div class="list">${recentes.map((x) => `
+            <div class="list__item">
+              <span class="dia"><small>${diaSemana(x.data)}</small><b>${fmtCurta(x.data)}</b></span>
+              <span class="grow">${efeitosHtml(x)}<small>${x.doseMg != null ? mg(x.doseMg) : ""}${x.observacao ? (x.doseMg != null ? " · " : "") + esc(x.observacao) : ""}</small></span>
+              ${paraRelatorio ? "" : `<button class="icon-btn" data-action="editar-registro" data-aba="efeitos" data-id="${esc(x.id)}" aria-label="Editar efeitos de ${fmtData(x.data)}">${ICON.edit}</button>`}
+            </div>`).join("")}</div>`}
+        </div>
+      </section>`;
+  }
+
+  // ---------------------------------------------------------
+  // Relatório do paciente (imprimir / salvar em PDF)
+  // ---------------------------------------------------------
+  function telaRelatorio(id) {
+    const p = Store.paciente(id);
+    if (!p) { telaPaciente(id); return; }
+    const r = resumo(p);
+    const u = Store.usuario;
+    cabecalho(
+      "Relatório — " + p.nome,
+      `<a href="#/paciente/${esc(p.id)}">← Voltar para a ficha</a>`,
+      `<button class="btn btn--primary" data-action="imprimir">${ICON.doc}Imprimir / salvar PDF</button>`
+    );
+
+    const pontos = [{ data: p.dataInicio, peso: p.pesoInicial, dose: p.doseInicial, inicio: true }]
+      .concat(r.regsPeso.map((x) => ({ data: x.data, peso: x.peso, dose: x.doseMg })))
+      .filter((x) => x.data && x.peso != null);
+    const pontosCintura = (p.cinturaInicial != null ? [{ data: p.dataInicio, peso: p.cinturaInicial, inicio: true }] : [])
+      .concat(r.regs.filter((x) => x.cintura != null).map((x) => ({ data: x.data, peso: x.cintura })));
+    let anterior = p.pesoInicial;
+    const linhas = r.regs.map((x) => {
+      const v = x.peso != null && anterior != null ? anterior - x.peso : null;
+      if (x.peso != null) anterior = x.peso;
+      return { x, v };
+    });
+
+    $("#view").innerHTML = `
+      <article class="relatorio">
+        <header class="relatorio__topo card">
+          <div>
+            <p class="muted">Relatório de acompanhamento · Tirzepatida</p>
+            <h2>${esc(p.nome)}</h2>
+            <p class="muted">${p.publico ? esc(p.publico) + " · " : ""}Início em ${fmtData(p.dataInicio)} · ${r.semanas} semanas de acompanhamento${ehAdminNuvem() ? " · Responsável: " + esc(nomeResponsavel(p.responsavelId)) : ""}</p>
+          </div>
+          <div class="relatorio__data"><small>Emitido em</small><b>${fmtData(hoje())}</b></div>
+        </header>
+
+        <section class="profile">
+          <div><span>Peso inicial</span><b>${kg(p.pesoInicial)}</b><small>${fmtData(p.dataInicio)}</small></div>
+          <div><span>Peso atual</span><b>${kg(r.pesoAtual)}</b><small>${r.ultimaData ? fmtData(r.ultimaData) : "—"}</small></div>
+          <div><span>Peso perdido</span><b>${perdaHtml(r.perdido)}</b><small>${pct(r.perdidoPct)} do peso inicial</small></div>
+          <div><span>Cintura</span><b>${r.medidas.cintura.perdido != null ? perdaHtml(r.medidas.cintura.perdido, " cm") : cm(r.medidas.cintura.atual)}</b><small>${r.medidas.cintura.atual != null ? "atual " + cm(r.medidas.cintura.atual) : "sem medidas"}</small></div>
+          <div><span>Dose atual</span><b>${mg(r.doseAtual)}</b><small>dose inicial ${mg(p.doseInicial)}</small></div>
+          <div><span>${p.pesoMeta ? "Meta" : "IMC atual"}</span><b>${p.pesoMeta ? kg(p.pesoMeta) : r.imc ? nf1.format(r.imc) : "—"}</b><small>${p.pesoMeta ? (r.metaProg != null ? Math.round(r.metaProg * 100) + "% do caminho" : "—") : r.imc ? "kg/m²" : ""}</small></div>
+        </section>
+
+        <section class="card"><div class="card__head"><h2>Evolução do peso</h2></div><div class="card__body"><div class="chart" id="relPeso"></div></div></section>
+        ${pontosCintura.length >= 2 ? `<section class="card"><div class="card__head"><h2>Evolução da cintura</h2></div><div class="card__body"><div class="chart" id="relCintura"></div></div></section>` : ""}
+
+        ${r.temMedidas ? `
+        <section class="card"><div class="card__head"><h2>Medidas corporais (cm)</h2></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Medida</th><th class="r">Inicial</th><th class="r">Atual</th><th class="r">Diferença</th></tr></thead>
+            <tbody>${MEDIDAS.filter(({ k }) => r.medidas[k].inicial != null).map(({ k, nome }) => {
+              const md = r.medidas[k];
+              return `<tr><td>${nome}</td><td class="r num">${cm(md.inicial)}</td><td class="r num">${cm(md.atual)}</td><td class="r num">${md.perdido != null ? perdaHtml(md.perdido, " cm") : "—"}</td></tr>`;
+            }).join("")}</tbody>
+          </table></div></section>` : ""}
+
+        <section class="card"><div class="card__head"><h2>Registros semanais</h2></div>
+          <div class="table-wrap"><table class="tabela-relatorio">
+            <thead><tr><th>Data</th><th class="r">Peso</th><th class="r">Variação</th><th class="r">Dose</th><th class="r">Cintura</th><th>Efeitos / observação</th></tr></thead>
+            <tbody>
+              <tr><td>${fmtData(p.dataInicio)} <span class="tag">Início</span></td><td class="r num">${kg(p.pesoInicial)}</td><td class="r">—</td><td class="r num">${mg(p.doseInicial)}</td><td class="r num">${cm(p.cinturaInicial)}</td><td></td></tr>
+              ${linhas.map(({ x, v }) => `<tr>
+                <td class="num">${fmtData(x.data)}</td><td class="r num">${kg(x.peso)}</td><td class="r num">${v != null ? perdaHtml(v) : "—"}</td>
+                <td class="r num">${mg(x.doseMg)}</td><td class="r num">${cm(x.cintura)}</td>
+                <td>${efeitosHtml(x)}${x.observacao ? esc(x.observacao) : ""}</td></tr>`).join("")}
+            </tbody>
+          </table></div></section>
+
+        ${cardEfeitos(p, r, true)}
+
+        ${p.observacoes ? `<section class="card"><div class="card__head"><h2>Observações</h2></div><div class="card__body"><p style="white-space:pre-wrap">${esc(p.observacoes)}</p></div></section>` : ""}
+
+        <footer class="relatorio__rodape muted">Emitido em ${fmtData(hoje())}${u && Store.modo === "sheets" ? " por " + esc(u.nome) : ""} · Controle Semanal de Peso. Documento de acompanhamento; não substitui avaliação médica.</footer>
+      </article>`;
+
+    graficoAtual = () => {
+      desenharGrafico($("#relPeso"), pontos, p.pesoMeta, "kg");
+      desenharGrafico($("#relCintura"), pontosCintura, null, "cm");
     };
     graficoAtual();
   }
@@ -790,10 +1021,10 @@
     $$(".lote-item").forEach((f) =>
       f.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const peso = Number(f.peso.value);
-        if (!f.peso.value || !(peso >= 20 && peso <= 400)) { f.peso.focus(); toast("Informe um peso válido.", "error"); return; }
-        const dose = f.dose.value === "" ? null : Number(f.dose.value);
-        const cintura = numOuNull(f.cintura.value);
+        const peso = Number(f.elements.peso.value);
+        if (!f.elements.peso.value || !(peso >= 20 && peso <= 400)) { f.elements.peso.focus(); toast("Informe um peso válido.", "error"); return; }
+        const dose = f.elements.dose.value === "" ? null : Number(f.elements.dose.value);
+        const cintura = numOuNull(f.elements.cintura.value);
         await executar(() => Store.salvarRegistro({ pacienteId: f.dataset.id, data: lote.data, peso, doseMg: dose, cintura, observacao: "" }), "Pesagem salva");
         listaLote();
         const prox = $(".lote-item input[name=peso]");
@@ -833,6 +1064,17 @@
           <div class="card__head"><div><h2>Usuários</h2><p>Quem pode acessar o sistema</p></div>
             <button class="btn btn--primary btn--sm" data-action="novo-usuario">${ICON.plus}Novo usuário</button></div>
           <div class="card__body" id="listaUsuarios" style="padding-top:8px"></div>
+        </div>
+
+        <div class="card">
+          <div class="card__head"><div><h2>Backup automático</h2><p>Cópia semanal da planilha no seu Google Drive</p></div></div>
+          <div class="card__body stack" id="backupInfo"><p class="muted">Carregando…</p></div>
+        </div>
+
+        <div class="card card--largo">
+          <div class="card__head"><div><h2>Histórico de alterações</h2><p>Quem fez o quê: últimas 150 ações</p></div>
+            <button class="btn btn--ghost btn--sm" data-action="recarregar-historico">Atualizar</button></div>
+          <div class="card__body" id="historicoLista" style="padding-top:8px"><p class="muted">Carregando…</p></div>
         </div>` : ""}
 
         <div class="card">
@@ -879,7 +1121,7 @@
         </div>
       </section>`;
 
-    if (nuvem && admin) carregarUsuarios();
+    if (nuvem && admin) { carregarUsuarios(); carregarBackup(); carregarHistorico(); }
     if (!podeRestaurar) return;
 
     $("#inpBackup").addEventListener("change", async (e) => {
@@ -903,6 +1145,50 @@
       await executar(() => Store.substituirTudo(json), "Backup restaurado");
       telaConfig();
     });
+  }
+
+  // Backup automático (admin)
+  function mostrarBackup(s) {
+    const el = $("#backupInfo");
+    if (!el) return;
+    const quando = s.ultimo ? new Date(s.ultimo).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : null;
+    el.innerHTML = `
+      <p>${s.ativo ? '<span class="badge badge--ok">Ativo</span> Toda segunda-feira, por volta das 3h.' : '<span class="badge badge--warn">Não ativado</span>'}</p>
+      <p class="muted">${quando ? "Último backup: <b>" + quando + "</b>." : "Nenhum backup feito ainda."} São mantidas as ${s.manter || 8} cópias mais recentes.</p>
+      ${s.pastaUrl ? `<p><a class="inline-link" href="${esc(s.pastaUrl)}" target="_blank" rel="noopener">Abrir pasta de backups no Google Drive</a></p>` : ""}
+      ${s.ativo ? "" : `<p class="note">Para ativar: no editor do Apps Script, escolha a função <b>instalarBackup</b> e clique em <b>Executar</b> (uma vez só).</p>`}
+      <div class="row-btns"><button class="btn btn--ghost" data-action="backup-agora">Fazer backup agora</button></div>`;
+  }
+  async function carregarBackup() {
+    try { mostrarBackup(await Store.statusBackup()); }
+    catch (err) {
+      if (err.code === "AUTH") return mostrarLogin(err.message);
+      const el = $("#backupInfo");
+      if (el) el.innerHTML = `<p class="hint hint--error">${esc(err.message)}</p>`;
+    }
+  }
+
+  // Histórico de alterações (admin)
+  async function carregarHistorico() {
+    const el = $("#historicoLista");
+    if (!el) return;
+    let itens;
+    try { itens = await Store.listarHistorico(); }
+    catch (err) {
+      if (err.code === "AUTH") return mostrarLogin(err.message);
+      el.innerHTML = `<p class="hint hint--error">${esc(err.message)}</p>`;
+      return;
+    }
+    if (!itens.length) { el.innerHTML = `<p class="muted">Nenhuma ação registrada ainda.</p>`; return; }
+    el.innerHTML = `<div class="table-wrap"><table class="table-cards">
+      <thead><tr><th>Quando</th><th>Usuário</th><th>Ação</th><th>Paciente / alvo</th><th>Detalhe</th></tr></thead>
+      <tbody>${itens.map((h) => `<tr>
+        <td data-label="Quando" class="num">${esc(new Date(h.quando).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }))}</td>
+        <td data-label="Usuário">${esc(h.usuario)}</td>
+        <td data-label="Ação"><b>${esc(h.acao)}</b></td>
+        <td data-label="Alvo">${esc(h.alvo) || '<span class="muted">—</span>'}</td>
+        <td data-label="Detalhe" class="c-full"><small class="muted">${esc(h.detalhe)}</small></td>
+      </tr>`).join("")}</tbody></table></div>`;
   }
 
   // ---------------------------------------------------------
@@ -938,14 +1224,14 @@
 
   function exportarPesagens() {
     const linhas = [["Paciente", "Público", "Data início", "Peso inicial (kg)", "Data", "Peso (kg)", "Dose (mg)", "Variação (kg)", "Total perdido (kg)",
-      ...MEDIDAS.map(({ nome }) => `${nome} (cm)`), "Observação"]];
+      ...MEDIDAS.map(({ nome }) => `${nome} (cm)`), "Efeitos", "Intensidade", "Observação"]];
     Store.pacientes.forEach((p) => {
       let ant = p.pesoInicial;
       Store.registrosDe(p.id).forEach((reg) => {
         const temPeso = reg.peso != null;
         linhas.push([p.nome, p.publico, fmtData(p.dataInicio), p.pesoInicial, fmtData(reg.data), reg.peso, reg.doseMg,
           temPeso && ant != null ? ant - reg.peso : null, temPeso ? p.pesoInicial - reg.peso : null,
-          ...MEDIDAS.map(({ k }) => reg[k]), reg.observacao]);
+          ...MEDIDAS.map(({ k }) => reg[k]), listaEfeitos(reg).map(nomeEfeito).join(", "), INTENSIDADES[reg.intensidade] || "", reg.observacao]);
         if (temPeso) ant = reg.peso;
       });
     });
@@ -981,7 +1267,11 @@
         const med = s % 2 === 0 // medidas a cada 2 semanas
           ? { cintura: r1(ini.cintura - perda * 0.9), abdomen: r1(ini.abdomen - perda * 1.0), quadril: r1(ini.quadril - perda * 0.6), braco: r1(ini.braco - perda * 0.15), coxa: r1(ini.coxa - perda * 0.3) }
           : {};
-        registros.push({ id: Store.uid() + k + "_" + s, pacienteId: id, data: addDias(inicio, 7 * s), peso: r1(atual), doseMg: dose, ...med, observacao: s === 5 ? "Leve náusea nos 2 primeiros dias" : "" });
+        const ef = s <= 2 ? { efeitos: "nausea", intensidade: "leve" }
+          : s === 5 ? { efeitos: "nausea,constipacao", intensidade: "moderado" }
+          : k === 1 && s === semanas ? { efeitos: "vomito,nausea", intensidade: "intenso" }
+          : {};
+        registros.push({ id: Store.uid() + k + "_" + s, pacienteId: id, data: addDias(inicio, 7 * s), peso: r1(atual), doseMg: dose, ...med, ...ef, observacao: s === 5 ? "Leve náusea nos 2 primeiros dias" : "" });
       }
     });
     return { pacientes, registros };
@@ -1064,43 +1354,53 @@
     const reg = registroId ? Store.registros.find((r) => r.id === registroId) : null;
     if (reg) pacienteId = reg.pacienteId;
 
-    f.pacienteId.innerHTML = `<option value="">Selecione…</option>` + ativos.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}${p.publico ? " — " + esc(p.publico) : ""}</option>`).join("");
-    f.pacienteId.value = pacienteId;
-    f.pacienteId.disabled = !!reg;
-    f.id.value = reg ? reg.id : "";
-    f.data.value = isoParaBr(reg ? reg.data : hoje());
-    f.peso.value = reg ? reg.peso ?? "" : "";
-    f.observacao.value = reg ? reg.observacao : "";
+    f.elements.pacienteId.innerHTML = `<option value="">Selecione…</option>` + ativos.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}${p.publico ? " — " + esc(p.publico) : ""}</option>`).join("");
+    f.elements.pacienteId.value = pacienteId;
+    f.elements.pacienteId.disabled = !!reg;
+    f.elements.id.value = reg ? reg.id : "";
+    f.elements.data.value = isoParaBr(reg ? reg.data : hoje());
+    f.elements.peso.value = reg ? reg.peso ?? "" : "";
+    f.elements.observacao.value = reg ? reg.observacao : "";
     MEDIDAS.forEach(({ k }) => { f.elements[k].value = reg ? reg[k] ?? "" : ""; });
-    if (reg) f.doseMg.value = reg.doseMg ?? "";
-    else if (pacienteId && aba !== "medidas") f.doseMg.value = resumo(Store.paciente(pacienteId)).doseAtual ?? "";
-    $("#dlgRegistroTitle").textContent = reg ? "Editar registro" : aba === "medidas" ? "Registrar medidas" : "Registrar pesagem";
+    const marcados = listaEfeitos(reg);
+    $$("#efeitosChecks input", f).forEach((c) => { c.checked = marcados.includes(c.value); });
+    f.elements.intensidade.value = reg ? reg.intensidade || "" : "";
+    if (reg) f.elements.doseMg.value = reg.doseMg ?? "";
+    else if (pacienteId && aba !== "medidas") f.elements.doseMg.value = resumo(Store.paciente(pacienteId)).doseAtual ?? "";
+    $("#dlgRegistroTitle").textContent = reg ? "Editar registro"
+      : aba === "medidas" ? "Registrar medidas" : aba === "efeitos" ? "Registrar efeitos" : "Registrar pesagem";
 
     mostrarAba(f, aba);
     dicaRegistro();
     chipsDose();
     $("#dlgRegistro").showModal();
-    setTimeout(() => (!pacienteId ? f.pacienteId : aba === "medidas" ? f.elements.cintura : f.peso).focus(), 50);
+    setTimeout(() => (!pacienteId ? f.elements.pacienteId
+      : aba === "medidas" ? f.elements.cintura
+      : aba === "efeitos" ? $("#efeitosChecks input", f) : f.elements.peso).focus(), 50);
   }
+
+  // Caixas de seleção dos efeitos (montadas uma vez)
+  $("#efeitosChecks").innerHTML = EFEITOS.map(({ k, nome }) =>
+    `<label class="check${k === "esquecida" ? " check--alerta" : ""}"><input type="checkbox" value="${k}" /><span>${nome}</span></label>`).join("");
 
   function chipsDose() {
     const f = $("#formRegistro");
-    const atual = Number(f.doseMg.value);
+    const atual = Number(f.elements.doseMg.value);
     $("#doseChips").innerHTML = DOSES.map((d) => `<button type="button" data-dose="${d}" class="${atual === d ? "is-active" : ""}">${nfDose.format(d)} mg</button>`).join("");
   }
 
   function dicaRegistro() {
     const f = $("#formRegistro");
-    const p = Store.paciente(f.pacienteId.value);
+    const p = Store.paciente(f.elements.pacienteId.value);
     const hint = $("#registroHint");
     if (!p) { hint.textContent = ""; return; }
     const r = resumo(p);
-    const dataIso = brParaIso(f.data.value);
+    const dataIso = brParaIso(f.elements.data.value);
     const msgs = [`Último peso: ${kg(r.pesoAtual)}${r.ultimaData ? " em " + fmtData(r.ultimaData) : " (inicial)"} · dose ${mg(r.doseAtual)}.`];
-    const peso = Number(f.peso.value);
+    const peso = Number(f.elements.peso.value);
     if (peso && r.pesoAtual && Math.abs(peso - r.pesoAtual) >= 5) msgs.push("⚠️ Diferença de " + nf1.format(Math.abs(peso - r.pesoAtual)) + " kg em relação à última pesagem — confira o valor.");
-    if (f.data.value.length === 10 && !dataIso) msgs.push("⚠️ Data inválida — use dd/mm/aaaa.");
-    if (dataIso && !f.id.value && r.regs.some((x) => x.data === dataIso)) msgs.push("⚠️ Já existe um registro nesta data.");
+    if (f.elements.data.value.length === 10 && !dataIso) msgs.push("⚠️ Data inválida — use dd/mm/aaaa.");
+    if (dataIso && !f.elements.id.value && r.regs.some((x) => x.data === dataIso)) msgs.push("⚠️ Já existe um registro nesta data.");
     if (dataIso && p.dataInicio && dataIso < p.dataInicio) msgs.push("⚠️ Data anterior ao início do acompanhamento.");
     hint.textContent = msgs.join(" ");
 
@@ -1118,7 +1418,7 @@
   $("#formRegistro").addEventListener("change", (e) => {
     if (e.target.name === "pacienteId") {
       const p = Store.paciente(e.target.value);
-      if (p && !e.currentTarget.id.value) e.currentTarget.doseMg.value = resumo(p).doseAtual ?? "";
+      if (p && !e.currentTarget.elements.id.value) e.currentTarget.elements.doseMg.value = resumo(p).doseAtual ?? "";
       chipsDose();
       dicaRegistro();
     }
@@ -1126,7 +1426,7 @@
   $("#doseChips").addEventListener("click", (e) => {
     const b = e.target.closest("[data-dose]");
     if (!b) return;
-    $("#formRegistro").doseMg.value = b.dataset.dose;
+    $("#formRegistro").elements.doseMg.value = b.dataset.dose;
     chipsDose();
   });
 
@@ -1136,8 +1436,8 @@
     const marcar = (nome, ok) => f.elements[nome].closest(".f").classList.toggle("is-invalid", !ok);
     $$(".f", f).forEach((x) => x.classList.remove("is-invalid"));
 
-    if (!f.pacienteId.value) { marcar("pacienteId", false); toast("Selecione o paciente.", "error"); return; }
-    const dataIso = brParaIso(f.data.value);
+    if (!f.elements.pacienteId.value) { marcar("pacienteId", false); toast("Selecione o paciente.", "error"); return; }
+    const dataIso = brParaIso(f.elements.data.value);
     if (!dataIso) { marcar("data", false); toast("Data inválida. Use dd/mm/aaaa.", "error"); return; }
 
     const medidas = {};
@@ -1146,25 +1446,30 @@
     const medInvalida = MEDIDAS.find(({ k }) => !f.elements[k].checkValidity());
     if (medInvalida) { mostrarAba(f, "medidas"); marcar(medInvalida.k, false); toast(`Valor de ${medInvalida.nome.toLowerCase()} fora do intervalo esperado.`, "error"); return; }
 
-    // Peso é obrigatório, exceto quando o registro tem só medidas corporais
-    const pesoVazio = f.peso.value === "";
-    if ((pesoVazio && !temMedida) || (!pesoVazio && !f.peso.checkValidity())) {
+    const efeitos = $$("#efeitosChecks input:checked", f).map((c) => c.value).join(",");
+    const intensidade = efeitos ? f.elements.intensidade.value : "";
+
+    // Peso é obrigatório, exceto quando o registro tem só medidas corporais e/ou efeitos
+    const pesoVazio = f.elements.peso.value === "";
+    if ((pesoVazio && !temMedida && !efeitos) || (!pesoVazio && !f.elements.peso.checkValidity())) {
       mostrarAba(f, "dados");
       marcar("peso", false);
-      toast(pesoVazio ? "Informe o peso ou ao menos uma medida corporal." : "Peso fora do intervalo esperado.", "error");
+      toast(pesoVazio ? "Informe o peso, uma medida corporal ou um efeito." : "Peso fora do intervalo esperado.", "error");
       return;
     }
 
     const dados = {
-      id: f.id.value || undefined,
-      pacienteId: f.pacienteId.value,
+      id: f.elements.id.value || undefined,
+      pacienteId: f.elements.pacienteId.value,
       data: dataIso,
-      peso: pesoVazio ? null : Number(f.peso.value),
-      doseMg: f.doseMg.value === "" ? null : Number(f.doseMg.value),
+      peso: pesoVazio ? null : Number(f.elements.peso.value),
+      doseMg: f.elements.doseMg.value === "" ? null : Number(f.elements.doseMg.value),
       ...medidas,
-      observacao: f.observacao.value.trim(),
+      efeitos,
+      intensidade,
+      observacao: f.elements.observacao.value.trim(),
     };
-    await executar(() => Store.salvarRegistro(dados), pesoVazio ? "Medidas salvas" : "Registro salvo");
+    await executar(() => Store.salvarRegistro(dados), "Registro salvo");
     $("#dlgRegistro").close();
     render();
   });
@@ -1193,6 +1498,13 @@
       case "editar-paciente": abrirPaciente(id, el.dataset.aba); break;
       case "registrar": abrirRegistro({ pacienteId: id }); break;
       case "registrar-medidas": abrirRegistro({ pacienteId: id, aba: "medidas" }); break;
+      case "registrar-efeitos": abrirRegistro({ pacienteId: id, aba: "efeitos" }); break;
+      case "imprimir": window.print(); break;
+      case "recarregar-historico": carregarHistorico(); break;
+      case "backup-agora":
+        try { mostrarBackup(await executar(() => Store.backupAgora(), "Backup criado no seu Google Drive")); } catch { /* erro já exibido */ }
+        carregarHistorico();
+        break;
       case "editar-registro": abrirRegistro({ registroId: id, aba: el.dataset.aba }); break;
 
       case "excluir-paciente": {
@@ -1311,7 +1623,7 @@
     $("#senhaFechar").hidden = obrigatoria;
     $("#senhaCancelar").hidden = obrigatoria;
     $("#dlgSenha").showModal();
-    setTimeout(() => f.atual.focus(), 50);
+    setTimeout(() => f.elements.atual.focus(), 50);
   }
 
   $("#dlgSenha").addEventListener("cancel", (e) => { if (senhaObrigatoria) e.preventDefault(); });
@@ -1322,16 +1634,16 @@
     const msg = $("#senhaMsg");
     msg.textContent = "";
     try {
-      if (!f.atual.value) throw new Error("Informe a senha atual.");
-      validarSenhaForte(f.nova.value);
-      if (f.nova.value !== f.confirma.value) throw new Error("A confirmação não confere com a nova senha.");
-      if (f.nova.value === f.atual.value) throw new Error("A nova senha deve ser diferente da atual.");
+      if (!f.elements.atual.value) throw new Error("Informe a senha atual.");
+      validarSenhaForte(f.elements.nova.value);
+      if (f.elements.nova.value !== f.elements.confirma.value) throw new Error("A confirmação não confere com a nova senha.");
+      if (f.elements.nova.value === f.elements.atual.value) throw new Error("A nova senha deve ser diferente da atual.");
     } catch (err) {
       msg.textContent = err.message;
       return;
     }
     try {
-      await executar(() => Store.trocarSenha(f.atual.value, f.nova.value), "Senha alterada");
+      await executar(() => Store.trocarSenha(f.elements.atual.value, f.elements.nova.value), "Senha alterada");
       senhaObrigatoria = false;
       $("#dlgSenha").close();
     } catch (err) {
@@ -1640,7 +1952,8 @@
     if (document.body.classList.contains("is-locked")) return;
     const [rota, param] = (location.hash.replace(/^#\/?/, "") || "painel").split("/");
     graficoAtual = null;
-    const menu = rota === "paciente" ? "pacientes" : rota;
+    const menu = rota === "paciente" || rota === "relatorio" ? "pacientes" : rota;
+    document.body.classList.toggle("modo-relatorio", rota === "relatorio");
     $$(".menu a").forEach((a) => {
       const ativo = a.dataset.route === menu;
       a.classList.toggle("is-active", ativo);
@@ -1650,6 +1963,7 @@
     switch (rota) {
       case "pacientes": telaPacientes(); break;
       case "paciente": telaPaciente(decodeURIComponent(param || "")); break;
+      case "relatorio": telaRelatorio(decodeURIComponent(param || "")); break;
       case "registrar": telaRegistrar(); break;
       case "config": telaConfig(); break;
       default: telaPainel();
@@ -1658,6 +1972,9 @@
 
   window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); $("#view").focus({ preventScroll: true }); });
   window.addEventListener("resize", debounce(() => graficoAtual && graficoAtual(), 200));
+  // Redesenha os gráficos na largura da folha ao imprimir (e volta depois)
+  window.addEventListener("beforeprint", () => graficoAtual && graficoAtual());
+  window.addEventListener("afterprint", () => graficoAtual && graficoAtual());
 
   // ---------------------------------------------------------
   // Início
