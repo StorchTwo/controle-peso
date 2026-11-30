@@ -36,6 +36,10 @@ const ABAS = {
               'efeitos', 'intensidade',
               'paSis', 'paDia', 'glicemia', 'hba1c', 'colesterol', 'triglicerides', 'origem'],
   },
+  compras: {
+    nome: 'Compras',
+    colunas: ['id', 'pacienteId', 'data', 'frascos', 'mgPorFrasco', 'observacao', 'criadoEm'],
+  },
   historico: {
     nome: 'Historico',
     colunas: ['id', 'quando', 'usuario', 'acao', 'alvo', 'detalhe'],
@@ -49,7 +53,8 @@ const ABAS = {
 const COLUNAS_NUMERICAS = ['pesoInicial', 'doseInicial', 'pesoMeta', 'altura', 'peso', 'doseMg',
   'cinturaInicial', 'abdomenInicial', 'quadrilInicial', 'bracoInicial', 'coxaInicial',
   'cintura', 'abdomen', 'quadril', 'braco', 'coxa',
-  'paSis', 'paDia', 'glicemia', 'hba1c', 'colesterol', 'triglicerides'];
+  'paSis', 'paDia', 'glicemia', 'hba1c', 'colesterol', 'triglicerides',
+  'frascos', 'mgPorFrasco'];
 
 const EFEITOS_VALIDOS = ['nausea', 'vomito', 'constipacao', 'diarreia', 'refluxo', 'dor_abdominal',
   'sem_apetite', 'fadiga', 'tontura', 'reacao_local', 'esquecida'];
@@ -186,7 +191,8 @@ function doPost(e) {
           const nome = nomePaciente_(p.id);
           apagarOnde_('pacientes', function (o) { return String(o.id) === String(p.id); });
           apagarOnde_('registros', function (o) { return String(o.pacienteId) === String(p.id); });
-          registrar_(ses, 'Excluiu paciente', nome, 'com todas as pesagens');
+          apagarOnde_('compras', function (o) { return String(o.pacienteId) === String(p.id); });
+          registrar_(ses, 'Excluiu paciente', nome, 'com todas as pesagens e compras');
           return resposta_({ ok: true });
         }
         case 'upsertRegistro': {
@@ -206,6 +212,27 @@ function doPost(e) {
           if (reg) registrar_(ses, 'Excluiu registro', nomePaciente_(reg.pacienteId), resumoRegistro_(reg));
           return resposta_({ ok: true });
         }
+        // ----- estoque: compras de frascos-ampola -----
+        case 'upsertCompra': {
+          exigirId_(p);
+          exigirDono_(ses, p.pacienteId);
+          const antiga = ler_('compras').filter(function (c) { return String(c.id) === String(p.id); })[0];
+          if (antiga) exigirDono_(ses, antiga.pacienteId);
+          const frascos = Number(p.frascos), mg = Number(p.mgPorFrasco);
+          if (!(frascos >= 1 && frascos <= 100) || !(mg > 0 && mg <= 200)) throw new Error('Quantidade de frascos ou mg por frasco inválida.');
+          gravar_('compras', p);
+          registrar_(ses, antiga ? 'Editou compra' : 'Registrou compra', nomePaciente_(p.pacienteId),
+            frascos + ' frasco(s) de ' + mg + ' mg em ' + String(p.data).split('-').reverse().join('/'));
+          return resposta_({ ok: true, data: p.id });
+        }
+        case 'deleteCompra': {
+          exigirId_(p);
+          const compra = ler_('compras').filter(function (c) { return String(c.id) === String(p.id); })[0];
+          if (compra) exigirDono_(ses, compra.pacienteId);
+          apagarOnde_('compras', function (o) { return String(o.id) === String(p.id); });
+          if (compra) registrar_(ses, 'Excluiu compra', nomePaciente_(compra.pacienteId), compra.frascos + ' frasco(s) de ' + compra.mgPorFrasco + ' mg');
+          return resposta_({ ok: true });
+        }
         case 'gerarLinkPaciente': {
           exigirId_(p);
           exigirDono_(ses, p.id);
@@ -221,7 +248,7 @@ function doPost(e) {
           return resposta_({ ok: true, data: r });
         }
         case 'importar': {
-          const r = importar_(ses, p.pacientes || [], p.registros || []);
+          const r = importar_(ses, p.pacientes || [], p.registros || [], p.compras || []);
           registrar_(ses, 'Importou dados do navegador', '', r.pacientes + ' paciente(s), ' + r.registros + ' registro(s)');
           return resposta_({ ok: true, data: r });
         }
@@ -229,6 +256,7 @@ function doPost(e) {
           exigirAdmin_(ses);
           substituir_('pacientes', p.pacientes || []);
           substituir_('registros', p.registros || []);
+          substituir_('compras', p.compras || []);
           registrar_(ses, 'Restaurou backup', '', (p.pacientes || []).length + ' paciente(s)');
           return resposta_({ ok: true });
 
@@ -411,11 +439,13 @@ function ehAdmin_(ses) {
 function dadosVisiveis_(ses) {
   const pacientes = ler_('pacientes');
   const registros = ler_('registros');
-  if (ehAdmin_(ses)) return { pacientes: pacientes, registros: registros };
+  const compras = ler_('compras');
+  if (ehAdmin_(ses)) return { pacientes: pacientes, registros: registros, compras: compras };
   const meus = pacientes.filter(function (x) { return String(x.responsavelId) === String(ses.id); });
   const ids = {};
   meus.forEach(function (x) { ids[String(x.id)] = true; });
-  return { pacientes: meus, registros: registros.filter(function (r) { return ids[String(r.pacienteId)]; }) };
+  const deles = function (r) { return ids[String(r.pacienteId)]; };
+  return { pacientes: meus, registros: registros.filter(deles), compras: compras.filter(deles) };
 }
 
 function exigirDono_(ses, pacienteId) {
@@ -612,7 +642,8 @@ function statusBackup_() {
  * Importa dados antigos salvos no navegador (modo local) SEM apagar nada da planilha.
  * Pacientes novos ficam sob responsabilidade de quem importou; ids já existentes são ignorados.
  */
-function importar_(ses, pacientes, registros) {
+function importar_(ses, pacientes, registros, compras) {
+  compras = compras || [];
   const existentesP = {};
   ler_('pacientes').forEach(function (x) { existentesP[String(x.id)] = x; });
   const existentesR = {};
@@ -636,9 +667,15 @@ function importar_(ses, pacientes, registros) {
   const novosR = registros.filter(function (r) {
     return r && r.id && permitidos[String(r.pacienteId)] && !existentesR[String(r.id)];
   });
+  const existentesC = {};
+  ler_('compras').forEach(function (x) { existentesC[String(x.id)] = true; });
+  const novosC = compras.filter(function (c) {
+    return c && c.id && permitidos[String(c.pacienteId)] && !existentesC[String(c.id)];
+  });
   anexar_('pacientes', novosP);
   anexar_('registros', novosR);
-  return { pacientes: novosP.length, registros: novosR.length };
+  anexar_('compras', novosC);
+  return { pacientes: novosP.length, registros: novosR.length, compras: novosC.length };
 }
 
 function anexar_(chave, lista) {
