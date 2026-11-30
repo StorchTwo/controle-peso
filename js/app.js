@@ -1236,6 +1236,12 @@
           abrirConfigAuth();
         }
         break;
+      case "gerar-pin": {
+        const inp = $("#formUsuario").elements.senha;
+        inp.value = gerarPin();
+        inp.focus();
+        break;
+      }
       case "novo-usuario": abrirUsuario(); break;
       case "editar-usuario": abrirUsuario(id); break;
       case "excluir-usuario": {
@@ -1252,10 +1258,36 @@
   // ---------------------------------------------------------
   // Senhas
   // ---------------------------------------------------------
+  // Senhas novas: somente números, 6 a 12 dígitos, sem sequências óbvias (mesma regra do servidor)
+  const pinFraco = (s) => /^(\d)\1+$/.test(s) || "01234567890123456789".includes(s) || "98765432109876543210".includes(s);
   function validarSenhaForte(s) {
-    if (!s || s.length < 8) throw new Error("A senha deve ter pelo menos 8 caracteres.");
-    if (!/[a-zA-Z]/.test(s) || !/[0-9]/.test(s)) throw new Error("A senha deve ter letras e números.");
+    if (!/^\d{6,12}$/.test(s || "")) throw new Error("A senha deve ter de 6 a 12 números (somente dígitos).");
+    if (pinFraco(s)) throw new Error("Senha muito fácil (ex.: 123456, 111111). Escolha outra sequência de números.");
   }
+  function gerarPin() {
+    let s;
+    do {
+      s = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => String(b % 10)).join("");
+    } while (pinFraco(s));
+    return s;
+  }
+
+  // Campos só de números: remove qualquer outro caractere enquanto digita
+  document.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t instanceof HTMLInputElement && t.hasAttribute("data-pin")) t.value = t.value.replace(/\D/g, "").slice(0, 12);
+  }, true);
+
+  // Login: alterna entre teclado numérico e teclado com letras (para senhas antigas com letras)
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-teclado]");
+    if (!b) return;
+    const inp = b.closest("form").elements.senha;
+    const numerico = inp.getAttribute("inputmode") === "numeric";
+    if (numerico) inp.removeAttribute("inputmode"); else inp.setAttribute("inputmode", "numeric");
+    b.textContent = numerico ? "Usar teclado numérico" : "Minha senha tem letras";
+    inp.focus();
+  });
 
   // mostrar/ocultar senha
   document.addEventListener("click", (e) => {
@@ -1394,8 +1426,9 @@
     el.classList.toggle("is-ok", ok);
   }
 
-  const campoSenha = (name, rotulo, auto) =>
-    `<label class="f pass"><span>${rotulo}</span><input type="password" name="${name}" autocomplete="${auto}" required />` +
+  // tipo: "pin" = só números (senha nova) · "login" = teclado numérico, mas aceita letras (senhas antigas)
+  const campoSenha = (name, rotulo, auto, tipo = "login") =>
+    `<label class="f pass"><span>${rotulo}</span><input type="password" name="${name}" autocomplete="${auto}" inputmode="numeric" ${tipo === "pin" ? 'data-pin maxlength="12"' : ""} required />` +
     `<button type="button" class="icon-btn" data-ver-senha aria-label="Mostrar senha">${ICON.olho}</button></label>`;
 
   function mostrarLogin(msg = "", ok = false) {
@@ -1420,15 +1453,16 @@
       f.innerHTML = `
         <label class="f"><span>Usuário</span><input name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required /></label>
         ${campoSenha("senha", "Senha", "current-password")}
-        <button class="btn btn--primary btn--block" type="submit">Entrar</button>`;
+        <button class="btn btn--primary btn--block" type="submit">Entrar</button>
+        <button type="button" class="link" data-teclado style="align-self:center">Minha senha tem letras</button>`;
     } else if (!Store.temSenhaLocal()) {
       $("#authTitle").textContent = "Crie uma senha";
       $("#authSub").textContent = "Ela protege os dados salvos neste navegador. Se esquecer, será preciso apagar os dados locais.";
       f.dataset.tipo = "criar";
       f.innerHTML = `
-        ${campoSenha("senha", "Nova senha", "new-password")}
-        ${campoSenha("confirma", "Confirmar senha", "new-password")}
-        <p class="hint">Mínimo de 8 caracteres, com letras e números.</p>
+        ${campoSenha("senha", "Nova senha (só números)", "new-password", "pin")}
+        ${campoSenha("confirma", "Confirmar senha", "new-password", "pin")}
+        <p class="hint">De 6 a 12 números. Evite sequências óbvias como 123456.</p>
         <button class="btn btn--primary btn--block" type="submit">Criar senha e entrar</button>`;
     } else {
       $("#authTitle").textContent = "Entrar";
