@@ -13,8 +13,12 @@ const Store = (() => {
   const KEY_SENHA_LOCAL = "cp_senha_local_v1";
   const KEY_LOCAL_OK = "cp_local_ok_v1";  // sessionStorage
 
+  // Endereço do App da Web (Apps Script) já gravado: qualquer aparelho abre direto no login.
+  // Sozinho ele não dá acesso a nada — todos os dados exigem usuário e senha.
+  const URL_PADRAO = "https://script.google.com/macros/s/AKfycbzm4LurVfOxvUAssVQMu2SCBEoHgBlSjmDQbsCpk25KtUZhvtWp63_lsyd9RBIDIa2qgQ/exec";
+
   let data = { pacientes: [], registros: [] };
-  let cfg = { modo: "local", url: "" };
+  let cfg = { modo: URL_PADRAO ? "sheets" : "local", url: URL_PADRAO };
   let sessao = null; // { sessao, usuario: { id, nome, usuario, perfil, trocarSenha } }
 
   // Medidas corporais (cm): no paciente ficam como "<medida>Inicial"; em cada registro, "<medida>".
@@ -40,6 +44,7 @@ const Store = (() => {
       pesoMeta: num(p.pesoMeta),
       altura: num(p.altura),
       observacoes: String(p.observacoes || ""),
+      responsavelId: String(p.responsavelId || ""),
       ativo: !(p.ativo === false || p.ativo === "false" || p.ativo === "FALSE"),
       criadoEm: p.criadoEm || agora(),
       atualizadoEm: p.atualizadoEm || agora(),
@@ -144,6 +149,7 @@ const Store = (() => {
     get pacientes() { return data.pacientes; },
     get registros() { return data.registros; },
     get modo() { return cfg.modo; },
+    urlPadrao: URL_PADRAO,
     get usuario() {
       if (nuvem()) return sessao ? sessao.usuario : null;
       return { id: "local", nome: "Usuário local", usuario: "local", perfil: "admin" };
@@ -151,8 +157,8 @@ const Store = (() => {
 
     carregarConfig() {
       try {
-        const salvo = JSON.parse(localStorage.getItem(KEY_CFG)) || {};
-        cfg = { modo: salvo.modo === "sheets" ? "sheets" : "local", url: salvo.url || "" };
+        const salvo = JSON.parse(localStorage.getItem(KEY_CFG));
+        if (salvo) cfg = { modo: salvo.modo === "sheets" ? "sheets" : "local", url: salvo.url || URL_PADRAO };
       } catch { /* mantém padrão */ }
       try { sessao = JSON.parse(sessionStorage.getItem(KEY_SESSAO)); } catch { sessao = null; }
       return this.config;
@@ -275,7 +281,10 @@ const Store = (() => {
         criadoEm: existente ? existente.criadoEm : agora(),
         atualizadoEm: agora(),
       });
-      if (nuvem()) await api("upsertPaciente", p);
+      if (nuvem()) {
+        const r = await api("upsertPaciente", p);
+        if (r && r.responsavelId !== undefined) p.responsavelId = String(r.responsavelId || "");
+      }
       const i = data.pacientes.findIndex((x) => x.id === p.id);
       if (i >= 0) data.pacientes[i] = p; else data.pacientes.push(p);
       salvarCache();
