@@ -1495,6 +1495,8 @@
     $("#authCfg").hidden = false;
     $("#authCfgBtn").parentElement.hidden = true;
     $("#authCfg").elements.url.value = c.url || Store.urlPadrao;
+    $('[data-auth-modo="local"]').hidden = !Store.permiteLocal;
+    if (!Store.permiteLocal) authModoSel = "sheets";
     atualizarCfgAuth();
     authMsg("");
   }
