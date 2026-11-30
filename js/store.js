@@ -23,6 +23,8 @@ const Store = (() => {
 
   // Medidas corporais (cm): no paciente ficam como "<medida>Inicial"; em cada registro, "<medida>".
   const MEDIDAS = ["cintura", "abdomen", "quadril", "braco", "coxa"];
+  // Exames e sinais vitais (opcionais em cada registro)
+  const VITAIS = ["paSis", "paDia", "glicemia", "hba1c", "colesterol", "triglicerides"];
 
   // ---------- utilidades ----------
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -45,6 +47,11 @@ const Store = (() => {
       altura: num(p.altura),
       observacoes: String(p.observacoes || ""),
       responsavelId: String(p.responsavelId || ""),
+      consentimento: p.consentimento === true || p.consentimento === "true",
+      consentimentoData: String(p.consentimentoData || "").slice(0, 10),
+      consentimentoPor: String(p.consentimentoPor || ""),
+      linkToken: String(p.linkToken || ""),
+      linkExpira: String(p.linkExpira || "").slice(0, 10),
       ativo: !(p.ativo === false || p.ativo === "false" || p.ativo === "FALSE"),
       criadoEm: p.criadoEm || agora(),
       atualizadoEm: p.atualizadoEm || agora(),
@@ -54,8 +61,10 @@ const Store = (() => {
   function normRegistro(r) {
     const medidas = {};
     MEDIDAS.forEach((m) => { medidas[m] = num(r[m]); });
+    VITAIS.forEach((m) => { medidas[m] = num(r[m]); });
     return {
       ...medidas,
+      origem: String(r.origem || ""), // "paciente" quando enviado pelo link do paciente
       id: String(r.id),
       pacienteId: String(r.pacienteId),
       data: String(r.data || "").slice(0, 10),
@@ -268,6 +277,14 @@ const Store = (() => {
     salvarUsuario(u) { return api("salvarUsuario", u); },
     excluirUsuario(id) { return api("excluirUsuario", { id }); },
 
+    // --- link do paciente (modo planilha) ---
+    async definirLinkPaciente(id, ativar) {
+      const r = await api(ativar ? "gerarLinkPaciente" : "desativarLinkPaciente", { id });
+      const p = this.paciente(id);
+      if (p) { p.linkToken = String(r.linkToken || ""); p.linkExpira = String(r.linkExpira || "").slice(0, 10); }
+      return r;
+    },
+
     // --- histórico e backup (somente administrador, modo planilha) ---
     listarHistorico() { return api("listHistorico"); },
     statusBackup() { return api("statusBackup"); },
@@ -301,9 +318,22 @@ const Store = (() => {
         criadoEm: existente ? existente.criadoEm : agora(),
         atualizadoEm: agora(),
       });
+      // Consentimento: data/autor no momento em que foi marcado (no modo planilha o servidor define)
+      if (p.consentimento && !(existente && existente.consentimento)) {
+        p.consentimentoData = agora().slice(0, 10);
+        p.consentimentoPor = this.usuario ? this.usuario.nome : "";
+      } else if (!p.consentimento) {
+        p.consentimentoData = "";
+        p.consentimentoPor = "";
+      }
       if (nuvem()) {
         const r = await api("upsertPaciente", p);
         if (r && r.responsavelId !== undefined) p.responsavelId = String(r.responsavelId || "");
+        if (r && r.consentimento !== undefined) {
+          p.consentimento = r.consentimento === "true";
+          p.consentimentoData = String(r.consentimentoData || "").slice(0, 10);
+          p.consentimentoPor = String(r.consentimentoPor || "");
+        }
       }
       const i = data.pacientes.findIndex((x) => x.id === p.id);
       if (i >= 0) data.pacientes[i] = p; else data.pacientes.push(p);
