@@ -26,13 +26,15 @@ const ABAS = {
     colunas: ['id', 'nome', 'telefone', 'publico', 'dataInicio', 'pesoInicial', 'doseInicial',
               'pesoMeta', 'altura', 'observacoes', 'ativo', 'criadoEm', 'atualizadoEm',
               'cinturaInicial', 'abdomenInicial', 'quadrilInicial', 'bracoInicial', 'coxaInicial',
-              'responsavelId'],
+              'responsavelId',
+              'consentimento', 'consentimentoData', 'consentimentoPor', 'linkToken', 'linkExpira'],
   },
   registros: {
     nome: 'Registros',
     colunas: ['id', 'pacienteId', 'data', 'peso', 'doseMg', 'observacao', 'criadoEm',
               'cintura', 'abdomen', 'quadril', 'braco', 'coxa',
-              'efeitos', 'intensidade'],
+              'efeitos', 'intensidade',
+              'paSis', 'paDia', 'glicemia', 'hba1c', 'colesterol', 'triglicerides', 'origem'],
   },
   historico: {
     nome: 'Historico',
@@ -46,7 +48,13 @@ const ABAS = {
 
 const COLUNAS_NUMERICAS = ['pesoInicial', 'doseInicial', 'pesoMeta', 'altura', 'peso', 'doseMg',
   'cinturaInicial', 'abdomenInicial', 'quadrilInicial', 'bracoInicial', 'coxaInicial',
-  'cintura', 'abdomen', 'quadril', 'braco', 'coxa'];
+  'cintura', 'abdomen', 'quadril', 'braco', 'coxa',
+  'paSis', 'paDia', 'glicemia', 'hba1c', 'colesterol', 'triglicerides'];
+
+const EFEITOS_VALIDOS = ['nausea', 'vomito', 'constipacao', 'diarreia', 'refluxo', 'dor_abdominal',
+  'sem_apetite', 'fadiga', 'tontura', 'reacao_local', 'esquecida'];
+const LINK_VALIDADE_DIAS = 120;
+const LINK_MAX_ENVIOS_DIA = 6;
 const SESSAO_SEGUNDOS = 6 * 60 * 60;   // 6 horas (máximo do CacheService)
 const MAX_TENTATIVAS = 5;
 const BLOQUEIO_SEGUNDOS = 15 * 60;
@@ -137,6 +145,13 @@ function doPost(e) {
     if (req.action === 'setupInicial') {
       return resposta_({ ok: true, data: setupInicial_() });
     }
+    // Link do paciente (sem login): só confirma o link e recebe envios — nunca devolve dados
+    if (req.action === 'linkInfo') {
+      return resposta_({ ok: true, data: linkInfo_(p.token) });
+    }
+    if (req.action === 'envioPaciente') {
+      return resposta_({ ok: true, data: envioPaciente_(p.token, p.dados || {}) });
+    }
 
     // Demais ações exigem sessão válida
     const ses = validarSessao_(req.sessao);
@@ -190,6 +205,20 @@ function doPost(e) {
           apagarOnde_('registros', function (o) { return String(o.id) === String(p.id); });
           if (reg) registrar_(ses, 'Excluiu registro', nomePaciente_(reg.pacienteId), resumoRegistro_(reg));
           return resposta_({ ok: true });
+        }
+        case 'gerarLinkPaciente': {
+          exigirId_(p);
+          exigirDono_(ses, p.id);
+          const r = definirLink_(p.id, true);
+          registrar_(ses, 'Gerou link do paciente', nomePaciente_(p.id), 'válido até ' + r.linkExpira.split('-').reverse().join('/'));
+          return resposta_({ ok: true, data: r });
+        }
+        case 'desativarLinkPaciente': {
+          exigirId_(p);
+          exigirDono_(ses, p.id);
+          const r = definirLink_(p.id, false);
+          registrar_(ses, 'Desativou link do paciente', nomePaciente_(p.id), '');
+          return resposta_({ ok: true, data: r });
         }
         case 'importar': {
           const r = importar_(ses, p.pacientes || [], p.registros || []);
@@ -407,8 +436,111 @@ function salvarPaciente_(ses, p) {
   } else {
     p.responsavelId = existente ? existente.responsavelId : ses.id;
   }
+
+  // Consentimento LGPD: data e responsável são definidos pelo servidor no momento em que é marcado
+  if (String(p.consentimento) === 'true') {
+    const jaTinha = existente && String(existente.consentimento) === 'true';
+    p.consentimento = 'true';
+    p.consentimentoData = jaTinha ? existente.consentimentoData : hojeIso_();
+    p.consentimentoPor = jaTinha ? existente.consentimentoPor : (ses.nome || ses.usuario);
+  } else {
+    p.consentimento = 'false';
+    p.consentimentoData = '';
+    p.consentimentoPor = '';
+  }
+  // O link do paciente só muda pelas ações próprias (nunca pelo formulário)
+  p.linkToken = existente ? existente.linkToken : '';
+  p.linkExpira = existente ? existente.linkExpira : '';
+
   gravar_('pacientes', p);
-  return { id: p.id, responsavelId: p.responsavelId, novo: !existente };
+  return {
+    id: p.id, responsavelId: p.responsavelId, novo: !existente,
+    consentimento: p.consentimento, consentimentoData: p.consentimentoData, consentimentoPor: p.consentimentoPor,
+  };
+}
+
+function hojeIso_() {
+  return Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+}
+
+function somarDiasIso_(iso, dias) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+// ----- Link do paciente -----
+function definirLink_(pacienteId, ativar) {
+  const pac = ler_('pacientes').filter(function (x) { return String(x.id) === String(pacienteId); })[0];
+  if (!pac) throw new Error('Paciente não encontrado.');
+  pac.linkToken = ativar ? (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 32) : '';
+  pac.linkExpira = ativar ? somarDiasIso_(hojeIso_(), LINK_VALIDADE_DIAS) : '';
+  gravar_('pacientes', pac);
+  return { linkToken: pac.linkToken, linkExpira: pac.linkExpira };
+}
+
+function pacientePorToken_(token) {
+  token = String(token || '');
+  if (!/^[a-f0-9]{32}$/.test(token)) return null;
+  const pac = ler_('pacientes').filter(function (x) { return String(x.linkToken) === token; })[0];
+  if (!pac || String(pac.ativo) === 'false') return null;
+  if (!pac.linkExpira || String(pac.linkExpira) < hojeIso_()) return null;
+  return pac;
+}
+
+/** Confirma o link. Devolve só o primeiro nome (para o paciente reconhecer) e a dose atual (para facilitar). */
+function linkInfo_(token) {
+  const pac = pacientePorToken_(token);
+  if (!pac) return { valido: false };
+  const regs = ler_('registros').filter(function (r) { return String(r.pacienteId) === String(pac.id) && r.doseMg !== null; });
+  regs.sort(function (a, b) { return String(a.data).localeCompare(String(b.data)); });
+  const dose = regs.length ? regs[regs.length - 1].doseMg : pac.doseInicial;
+  return { valido: true, primeiroNome: String(pac.nome).trim().split(/\s+/)[0], dose: dose, expira: pac.linkExpira };
+}
+
+function envioPaciente_(token, d) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const pac = pacientePorToken_(token);
+    if (!pac) throw new Error('Link inválido ou vencido. Peça um novo link à equipe.');
+
+    const cache = CacheService.getScriptCache();
+    const chave = 'env_' + token;
+    const envios = Number(cache.get(chave) || 0);
+    if (envios >= LINK_MAX_ENVIOS_DIA) throw new Error('Limite de envios de hoje atingido. Tente novamente amanhã.');
+
+    const num = function (v, min, max, nome) {
+      if (v === '' || v === null || v === undefined) return null;
+      const n = Number(String(v).replace(',', '.'));
+      if (isNaN(n) || n < min || n > max) throw new Error(nome + ' fora do intervalo esperado.');
+      return Math.round(n * 10) / 10;
+    };
+    const peso = num(d.peso, 20, 400, 'Peso');
+    const doseMg = num(d.doseMg, 0, 30, 'Dose');
+    const cintura = num(d.cintura, 30, 250, 'Cintura');
+    const efeitos = String(d.efeitos || '').split(',').map(function (s) { return s.trim(); })
+      .filter(function (k, i, arr) { return EFEITOS_VALIDOS.indexOf(k) >= 0 && arr.indexOf(k) === i; }).join(',');
+    const intensidade = efeitos && ['leve', 'moderado', 'intenso'].indexOf(d.intensidade) >= 0 ? d.intensidade : '';
+    if (peso === null && cintura === null && !efeitos) throw new Error('Informe pelo menos o seu peso.');
+
+    // Data: hoje ou até 7 dias atrás
+    const hoje = hojeIso_();
+    let data = /^\d{4}-\d{2}-\d{2}$/.test(String(d.data || '')) ? String(d.data) : hoje;
+    if (data > hoje || data < somarDiasIso_(hoje, -7)) data = hoje;
+
+    const reg = {
+      id: Utilities.getUuid(), pacienteId: pac.id, data: data, peso: peso, doseMg: doseMg, cintura: cintura,
+      efeitos: efeitos, intensidade: intensidade, observacao: String(d.observacao || '').slice(0, 500),
+      origem: 'paciente', criadoEm: new Date().toISOString(),
+    };
+    gravar_('registros', reg);
+    cache.put(chave, String(envios + 1), 21600);
+    registrar_({ usuario: 'paciente (link)' }, 'Paciente enviou registro', pac.nome, resumoRegistro_(reg));
+    return { recebido: true };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ----- Histórico de alterações (quem fez o quê) -----
@@ -496,6 +628,8 @@ function importar_(ses, pacientes, registros) {
       return;
     }
     pac.responsavelId = ses.id;
+    pac.linkToken = '';
+    pac.linkExpira = '';
     novosP.push(pac);
     permitidos[String(pac.id)] = true;
   });
