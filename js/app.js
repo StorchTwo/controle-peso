@@ -1,0 +1,1587 @@
+// ==========================================================
+// Controle Semanal de Peso — aplicação
+// Rotas: #/painel  #/pacientes  #/paciente/:id  #/registrar  #/config
+// ==========================================================
+
+(() => {
+  "use strict";
+
+  // ---------------------------------------------------------
+  // Utilidades
+  // ---------------------------------------------------------
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const DOSES = [2.5, 5, 7.5, 10, 12.5, 15];
+
+  const esc = (v) =>
+    String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  const nf1 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const nfDose = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
+  const kg = (v) => (v === null || v === undefined || isNaN(v) ? "—" : nf1.format(v) + " kg");
+  const mg = (v) => (v === null || v === undefined ? "—" : nfDose.format(v) + " mg");
+  const pct = (v) => (v === null || isNaN(v) ? "—" : nf1.format(v) + "%");
+  const cm = (v) => (v === null || v === undefined || isNaN(v) ? "—" : nf1.format(v) + " cm");
+
+  const MEDIDAS = [
+    { k: "cintura", nome: "Cintura" },
+    { k: "abdomen", nome: "Abdômen" },
+    { k: "quadril", nome: "Quadril" },
+    { k: "braco", nome: "Braço" },
+    { k: "coxa", nome: "Coxa" },
+  ];
+  const numOuNull = (v) => (v === "" || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v));
+
+  // Datas: internamente AAAA-MM-DD; na tela sempre DD/MM/AAAA.
+  const isoParaBr = (s) => (s ? s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4) : "");
+  function brParaIso(s) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(s || "").trim());
+    if (!m) return null;
+    const [, d, mes, ano] = m;
+    if (+ano < 1900 || +ano > 2100) return null;
+    const iso = `${ano}-${mes}-${d}`;
+    const t = new Date(iso + "T00:00:00");
+    if (isNaN(t) || t.getDate() !== +d || t.getMonth() + 1 !== +mes) return null;
+    return iso;
+  }
+
+  /** HTML de um campo de data dd/mm/aaaa com botão de calendário. */
+  const campoData = (nome, iso, extra = "") =>
+    `<span class="date"><input class="input" name="${nome}" ${extra} data-date inputmode="numeric" placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off" value="${isoParaBr(iso)}" />` +
+    `<button type="button" class="icon-btn date__btn" aria-label="Abrir calendário" tabindex="-1">📅</button>` +
+    `<input type="date" class="date__native" tabindex="-1" aria-hidden="true" /></span>`;
+
+  // Máscara: digita só números e as barras entram sozinhas (capture = roda antes dos outros listeners)
+  document.addEventListener("input", (e) => {
+    const t = e.target;
+    if (!(t instanceof HTMLInputElement) || !t.hasAttribute("data-date")) return;
+    if (e.inputType && e.inputType.startsWith("delete")) return;
+    let d = t.value.replace(/\D/g, "").slice(0, 8);
+    if (d.length > 4) d = d.slice(0, 2) + "/" + d.slice(2, 4) + "/" + d.slice(4);
+    else if (d.length > 2) d = d.slice(0, 2) + "/" + d.slice(2);
+    t.value = d;
+  }, true);
+
+  // Botão de calendário: abre o seletor nativo e devolve a data em dd/mm/aaaa
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".date__btn");
+    if (!btn) return;
+    e.preventDefault();
+    const box = btn.closest(".date");
+    const texto = $("input[data-date]", box);
+    const nativo = $(".date__native", box);
+    nativo.value = brParaIso(texto.value) || hoje();
+    try { nativo.showPicker(); } catch { nativo.focus(); nativo.click(); }
+  });
+  document.addEventListener("change", (e) => {
+    const nativo = e.target;
+    if (!(nativo instanceof HTMLInputElement) || !nativo.classList.contains("date__native") || !nativo.value) return;
+    const texto = $("input[data-date]", nativo.closest(".date"));
+    texto.value = isoParaBr(nativo.value);
+    texto.dispatchEvent(new Event("input", { bubbles: true }));
+    texto.dispatchEvent(new Event("change", { bubbles: true }));
+    texto.focus();
+  });
+
+  // Abas (dentro de formulários)
+  function mostrarAba(raiz, aba) {
+    $$("[data-tab]", raiz).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === aba)));
+    $$("[data-panel]", raiz).forEach((p) => { p.hidden = p.dataset.panel !== aba; });
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (b) mostrarAba(b.closest("form") || document, b.dataset.tab);
+  });
+
+  const hoje = () => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 10);
+  };
+  const dt = (s) => new Date(s + "T00:00:00");
+  const diasEntre = (a, b) => Math.round((dt(b) - dt(a)) / 864e5);
+  const fmtData = (s) => (s ? s.split("-").reverse().join("/") : "—");
+  const fmtCurta = (s) => (s ? s.slice(8, 10) + "/" + s.slice(5, 7) : "");
+  const addDias = (s, n) => {
+    const d = dt(s);
+    d.setDate(d.getDate() + n);
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 10);
+  };
+  const iniciais = (nome) =>
+    nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "?";
+  const debounce = (fn, ms = 150) => {
+    let t;
+    return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  };
+
+  // ---------------------------------------------------------
+  // Cálculos por paciente
+  // ---------------------------------------------------------
+  function resumo(p) {
+    const regs = Store.registrosDe(p.id);
+    const regsPeso = regs.filter((x) => x.peso != null); // registros só de medidas não contam como pesagem
+    const ultimo = regsPeso[regsPeso.length - 1] || null;
+    const pesoAtual = ultimo ? ultimo.peso : p.pesoInicial;
+    const perdido = p.pesoInicial != null && pesoAtual != null ? p.pesoInicial - pesoAtual : null;
+    const perdidoPct = perdido != null && p.pesoInicial ? (perdido / p.pesoInicial) * 100 : null;
+    const comDose = [...regs].reverse().find((r) => r.doseMg != null);
+    const doseAtual = comDose ? comDose.doseMg : p.doseInicial;
+    const ultimaData = ultimo ? ultimo.data : null;
+    const ref = ultimaData || p.dataInicio;
+    const dias = ref ? diasEntre(ref, hoje()) : 0;
+
+    let status;
+    if (!p.ativo) status = { cls: "off", txt: "Inativo" };
+    else if (dias <= 7) status = { cls: "ok", txt: "Em dia" };
+    else if (dias <= 14) status = { cls: "warn", txt: "Pendente" };
+    else status = { cls: "late", txt: "Atrasado" };
+
+    const anterior = regsPeso.length >= 2 ? regsPeso[regsPeso.length - 2].peso : p.pesoInicial;
+    const variacaoUltima = ultimo && anterior != null ? anterior - ultimo.peso : null;
+    const imc = p.altura && pesoAtual ? pesoAtual / Math.pow(p.altura / 100, 2) : null;
+    const metaProg =
+      p.pesoMeta && p.pesoInicial > p.pesoMeta && perdido != null
+        ? Math.max(0, Math.min(1, perdido / (p.pesoInicial - p.pesoMeta)))
+        : null;
+    const semanas = p.dataInicio ? Math.max(0, Math.floor(diasEntre(p.dataInicio, hoje()) / 7)) : 0;
+
+    // Medidas: base = medida inicial do cadastro (ou a 1ª registrada); atual = última registrada
+    const medidas = {};
+    MEDIDAS.forEach(({ k }) => {
+      const com = regs.filter((x) => x[k] != null);
+      const inicial = p[k + "Inicial"] != null ? p[k + "Inicial"] : com.length ? com[0][k] : null;
+      const ult = com[com.length - 1];
+      const atual = ult ? ult[k] : inicial;
+      medidas[k] = {
+        inicial,
+        atual,
+        dataAtual: ult ? ult.data : null,
+        perdido: inicial != null && atual != null && (ult && (p[k + "Inicial"] != null || com.length > 1)) ? inicial - atual : null,
+      };
+    });
+    const temMedidas = MEDIDAS.some(({ k }) => medidas[k].inicial != null);
+
+    return { regs, regsPeso, ultimo, pesoAtual, perdido, perdidoPct, doseAtual, ultimaData, dias, status, variacaoUltima, imc, metaProg, semanas, medidas, temMedidas };
+  }
+
+  const badge = (s) => `<span class="badge badge--${s.cls}">${s.txt}</span>`;
+  const perdaHtml = (v, sufixo = " kg") => {
+    if (v === null || isNaN(v)) return "—";
+    if (Math.abs(v) < 0.05) return `<span class="muted">0,0${sufixo}</span>`;
+    return v > 0
+      ? `<span class="loss">−${nf1.format(v)}${sufixo}</span>`
+      : `<span class="gain">+${nf1.format(-v)}${sufixo}</span>`;
+  };
+
+  // ---------------------------------------------------------
+  // UI: toast, loading, confirmação
+  // ---------------------------------------------------------
+  function toast(msg, tipo = "") {
+    const el = document.createElement("div");
+    el.className = "toast" + (tipo ? " toast--" + tipo : "");
+    el.textContent = msg;
+    $("#toasts").appendChild(el);
+    setTimeout(() => el.remove(), tipo === "error" ? 6000 : 3000);
+  }
+
+  async function executar(fn, msgOk) {
+    const loading = $("#loading");
+    loading.hidden = false;
+    try {
+      const r = await fn();
+      if (msgOk) toast(msgOk);
+      return r;
+    } catch (err) {
+      console.error(err);
+      if (err.code === "AUTH") mostrarLogin(err.message);
+      else toast(err.message || "Algo deu errado.", "error");
+      throw err;
+    } finally {
+      loading.hidden = true;
+    }
+  }
+
+  function confirmar(titulo, texto, rotulo = "Excluir") {
+    const dlg = $("#dlgConfirm");
+    $("#confirmTitle").textContent = titulo;
+    $("#confirmText").textContent = texto;
+    $("#confirmOk").textContent = rotulo;
+    dlg.returnValue = "";
+    dlg.showModal();
+    return new Promise((ok) => dlg.addEventListener("close", () => ok(dlg.returnValue === "ok"), { once: true }));
+  }
+
+  function atualizarSync() {
+    const el = $("#syncStatus");
+    const nuvem = Store.modo === "sheets";
+    el.classList.toggle("is-cloud", nuvem);
+    $(".sync__text", el).textContent = nuvem ? "Planilha Google conectada" : "Salvo neste navegador";
+  }
+
+  function atualizarUsuario() {
+    const u = Store.usuario;
+    if (!u) return;
+    $("#meAvatar").textContent = iniciais(u.nome);
+    $("#meNome").textContent = u.nome;
+    $("#mePerfil").textContent = Store.modo === "sheets" ? (u.perfil === "admin" ? "Administrador" : "Equipe") : "Modo local";
+  }
+
+  function atualizarListaPublicos() {
+    const publicos = [...new Set(Store.pacientes.map((p) => p.publico).filter(Boolean))].sort();
+    $("#listaPublicos").innerHTML = publicos.map((p) => `<option value="${esc(p)}"></option>`).join("");
+    return publicos;
+  }
+
+  // ---------------------------------------------------------
+  // Cabeçalho da página
+  // ---------------------------------------------------------
+  function cabecalho(titulo, eyebrow = "", acoes = "") {
+    $("#pageTitle").textContent = titulo;
+    $("#pageEyebrow").innerHTML = eyebrow;
+    $("#pageActions").innerHTML = acoes;
+    document.title = titulo + " — Controle de Peso";
+  }
+
+  const ICON = {
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+    search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    scale: '<svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/></svg>',
+    ruler: '<svg viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></svg>',
+    olho: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+    olhoFechado: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
+  };
+
+  // ---------------------------------------------------------
+  // Tela: Painel
+  // ---------------------------------------------------------
+  function telaPainel() {
+    cabecalho(
+      "Painel",
+      new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }),
+      `<a href="#/registrar" class="btn btn--primary">${ICON.scale}Pesagem da semana</a>`
+    );
+    const view = $("#view");
+
+    if (!Store.pacientes.length) {
+      view.innerHTML = vazioInicial();
+      return;
+    }
+
+    const ativos = Store.pacientes.filter((p) => p.ativo);
+    const linhas = ativos.map((p) => ({ p, r: resumo(p) }));
+    const totalPerdido = linhas.reduce((s, l) => s + (l.r.perdido > 0 ? l.r.perdido : 0), 0);
+    const comPesagem = linhas.filter((l) => l.r.regsPeso.length);
+    const mediaPct = comPesagem.length ? comPesagem.reduce((s, l) => s + l.r.perdidoPct, 0) / comPesagem.length : null;
+    const pendentes = linhas.filter((l) => l.r.status.cls === "warn" || l.r.status.cls === "late").sort((a, b) => b.r.dias - a.r.dias);
+    const comCintura = linhas.filter((l) => l.r.medidas.cintura.perdido != null);
+    const mediaCintura = comCintura.length ? comCintura.reduce((s, l) => s + l.r.medidas.cintura.perdido, 0) / comCintura.length : null;
+    const ranking = [...comPesagem].sort((a, b) => b.r.perdidoPct - a.r.perdidoPct).slice(0, 5);
+    const recentes = [...Store.registros].sort((a, b) => b.data.localeCompare(a.data) || b.criadoEm.localeCompare(a.criadoEm)).slice(0, 8);
+
+    // por público
+    const grupos = {};
+    linhas.forEach(({ p, r }) => {
+      const g = p.publico || "Sem público";
+      grupos[g] ||= { n: 0, kg: 0, pcts: [] };
+      grupos[g].n++;
+      if (r.perdido > 0) grupos[g].kg += r.perdido;
+      if (r.regsPeso.length) grupos[g].pcts.push(r.perdidoPct);
+    });
+
+    view.innerHTML = `
+      <section class="kpis">
+        <div class="card kpi"><span>Pacientes ativos</span><b>${ativos.length}</b><small>${Store.pacientes.length} cadastrados no total</small></div>
+        <div class="card kpi"><span>Peso total perdido</span><b>${nf1.format(totalPerdido)} kg</b><small>soma dos pacientes ativos</small></div>
+        <div class="card kpi"><span>Perda média</span><b>${pct(mediaPct)}</b><small>do peso inicial</small></div>
+        <div class="card kpi"><span>Cintura perdida (média)</span><b>${mediaCintura != null ? nf1.format(mediaCintura) + " cm" : "—"}</b><small>${comCintura.length ? comCintura.length + " paciente(s) com medidas" : "registre medidas corporais"}</small></div>
+        <div class="card kpi"><span>Pesagens pendentes</span><b>${pendentes.length}</b><small>sem registro há mais de 7 dias</small></div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card__head"><div><h2>Pendentes de pesagem</h2><p>Ordenado por tempo sem registro</p></div></div>
+          <div class="card__body">
+            ${pendentes.length ? `<div class="list">${pendentes.slice(0, 8).map(({ p, r }) => `
+              <div class="list__item">
+                <span class="avatar">${esc(iniciais(p.nome))}</span>
+                <a class="grow" href="#/paciente/${esc(p.id)}"><b>${esc(p.nome)}</b><small>${r.ultimaData ? "Última: " + fmtData(r.ultimaData) : "Sem pesagens desde o início"} · há ${r.dias} dias</small></a>
+                ${badge(r.status)}
+                <button class="btn btn--ghost btn--sm" data-action="registrar" data-id="${esc(p.id)}">Registrar</button>
+              </div>`).join("")}</div>`
+              : `<p class="muted">Tudo em dia! Nenhum paciente ativo está sem pesagem nesta semana. ✅</p>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card__head"><div><h2>Maiores perdas</h2><p>% do peso inicial</p></div></div>
+          <div class="card__body">
+            ${ranking.length ? `<div class="list">${ranking.map(({ p, r }) => `
+              <a class="list__item" href="#/paciente/${esc(p.id)}">
+                <span class="avatar">${esc(iniciais(p.nome))}</span>
+                <span class="grow"><b>${esc(p.nome)}</b><small>${kg(p.pesoInicial)} → ${kg(r.pesoAtual)}</small></span>
+                <span class="num">${perdaHtml(r.perdidoPct, "%")}</span>
+              </a>`).join("")}</div>` : `<p class="muted">Ainda não há pesagens registradas.</p>`}
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card__head"><div><h2>Últimas pesagens</h2></div><a href="#/pacientes" class="btn btn--ghost btn--sm">Ver pacientes</a></div>
+          <div class="card__body">
+            ${recentes.length ? `<div class="list">${recentes.map((reg) => {
+              const p = Store.paciente(reg.pacienteId);
+              if (!p) return "";
+              return `<a class="list__item" href="#/paciente/${esc(p.id)}">
+                <span class="avatar">${esc(iniciais(p.nome))}</span>
+                <span class="grow"><b>${esc(p.nome)}</b><small>${fmtData(reg.data)} · ${reg.peso != null ? mg(reg.doseMg) : "só medidas"}</small></span>
+                <span class="num"><b>${reg.peso != null ? kg(reg.peso) : cm(reg.cintura)}</b></span>
+              </a>`;
+            }).join("")}</div>` : `<p class="muted">Nenhuma pesagem ainda.</p>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card__head"><div><h2>Por público</h2><p>Somente pacientes ativos</p></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Público</th><th class="r">Pacientes</th><th class="r">Perdido</th><th class="r">Média</th></tr></thead>
+              <tbody>${Object.entries(grupos).sort((a, b) => b[1].n - a[1].n).map(([g, v]) => `
+                <tr><td>${esc(g)}</td><td class="r num">${v.n}</td><td class="r num">${nf1.format(v.kg)} kg</td>
+                <td class="r num">${v.pcts.length ? pct(v.pcts.reduce((a, b) => a + b, 0) / v.pcts.length) : "—"}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  function vazioInicial() {
+    return `<div class="card empty">
+      <div class="empty__icon">⚖️</div>
+      <h3>Nenhum paciente cadastrado</h3>
+      <p>Cadastre o primeiro paciente com data de início, peso inicial e dose. Depois é só registrar as pesagens semanais.</p>
+      <div class="row">
+        <button class="btn btn--primary" data-action="novo-paciente">${ICON.plus}Cadastrar paciente</button>
+        ${Store.modo === "local" ? `<button class="btn btn--ghost" data-action="exemplo">Carregar dados de exemplo</button>` : ""}
+      </div>
+    </div>`;
+  }
+
+  // ---------------------------------------------------------
+  // Tela: Pacientes
+  // ---------------------------------------------------------
+  const filtro = { busca: "", publico: "", status: "ativos", ordem: "nome" };
+
+  function telaPacientes() {
+    cabecalho("Pacientes", "", `<button class="btn btn--primary btn--hide-sm" data-action="novo-paciente">${ICON.plus}Novo paciente</button>`);
+    const view = $("#view");
+    if (!Store.pacientes.length) { view.innerHTML = vazioInicial(); return; }
+
+    const publicos = atualizarListaPublicos();
+    view.innerHTML = `
+      <div class="filters">
+        <label class="search">${ICON.search}<input class="input" type="search" id="fBusca" placeholder="Buscar por nome ou telefone" value="${esc(filtro.busca)}" aria-label="Buscar paciente" /></label>
+        <select id="fPublico" aria-label="Filtrar por público">
+          <option value="">Todos os públicos</option>
+          ${publicos.map((p) => `<option ${p === filtro.publico ? "selected" : ""}>${esc(p)}</option>`).join("")}
+        </select>
+        <select id="fStatus" aria-label="Filtrar por situação">
+          <option value="ativos">Ativos</option>
+          <option value="pendentes">Pendentes / atrasados</option>
+          <option value="inativos">Inativos</option>
+          <option value="todos">Todos</option>
+        </select>
+        <select id="fOrdem" aria-label="Ordenar">
+          <option value="nome">Ordem: nome</option>
+          <option value="perda">Ordem: maior perda</option>
+          <option value="ultima">Ordem: pesagem mais antiga</option>
+          <option value="inicio">Ordem: início mais recente</option>
+        </select>
+      </div>
+      <div class="card" id="listaPacientes"></div>`;
+
+    $("#fStatus").value = filtro.status;
+    $("#fOrdem").value = filtro.ordem;
+    $("#fBusca").addEventListener("input", debounce((e) => { filtro.busca = e.target.value; listaPacientes(); }));
+    ["fPublico", "fStatus", "fOrdem"].forEach((id) =>
+      $("#" + id).addEventListener("change", (e) => {
+        filtro[{ fPublico: "publico", fStatus: "status", fOrdem: "ordem" }[id]] = e.target.value;
+        listaPacientes();
+      })
+    );
+    listaPacientes();
+  }
+
+  function listaPacientes() {
+    const termo = filtro.busca.trim().toLowerCase();
+    let linhas = Store.pacientes.map((p) => ({ p, r: resumo(p) })).filter(({ p, r }) => {
+      if (termo && !(p.nome.toLowerCase().includes(termo) || p.telefone.replace(/\D/g, "").includes(termo.replace(/\D/g, "") || "§"))) return false;
+      if (filtro.publico && p.publico !== filtro.publico) return false;
+      if (filtro.status === "ativos" && !p.ativo) return false;
+      if (filtro.status === "inativos" && p.ativo) return false;
+      if (filtro.status === "pendentes" && !["warn", "late"].includes(r.status.cls)) return false;
+      return true;
+    });
+
+    const ord = {
+      nome: (a, b) => a.p.nome.localeCompare(b.p.nome, "pt-BR"),
+      perda: (a, b) => (b.r.perdidoPct ?? -999) - (a.r.perdidoPct ?? -999),
+      ultima: (a, b) => b.r.dias - a.r.dias,
+      inicio: (a, b) => b.p.dataInicio.localeCompare(a.p.dataInicio),
+    };
+    linhas.sort(ord[filtro.ordem]);
+
+    const el = $("#listaPacientes");
+    if (!linhas.length) {
+      el.innerHTML = `<div class="empty"><h3>Nenhum paciente encontrado</h3><p>Ajuste a busca ou os filtros.</p></div>`;
+      return;
+    }
+
+    el.innerHTML = `
+      <div class="table-wrap">
+        <table class="table-cards">
+          <thead><tr>
+            <th>Paciente</th><th>Início</th><th class="r">Peso inicial</th><th class="r">Peso atual</th>
+            <th class="r">Perdido</th><th class="r">Cintura</th><th class="r">Dose atual</th><th>Última pesagem</th><th>Situação</th>
+          </tr></thead>
+          <tbody>
+            ${linhas.map(({ p, r }) => `
+              <tr class="clickable" data-href="#/paciente/${esc(p.id)}" tabindex="0">
+                <td class="c-full"><div class="person"><span class="avatar">${esc(iniciais(p.nome))}</span><div><b>${esc(p.nome)}</b><small>${p.publico ? esc(p.publico) : "—"}${p.telefone ? " · " + esc(p.telefone) : ""}</small></div></div></td>
+                <td data-label="Início" class="num">${fmtData(p.dataInicio)}<br><small class="muted">${r.semanas} sem.</small></td>
+                <td data-label="Peso inicial" class="r num">${kg(p.pesoInicial)}</td>
+                <td data-label="Peso atual" class="r num"><b>${kg(r.pesoAtual)}</b></td>
+                <td data-label="Perdido" class="r num">${perdaHtml(r.perdido)}<br><small class="muted">${pct(r.perdidoPct)}</small></td>
+                <td data-label="Cintura" class="r num">${r.medidas.cintura.perdido != null ? perdaHtml(r.medidas.cintura.perdido, " cm") : "—"}<br><small class="muted">${r.medidas.cintura.atual != null ? cm(r.medidas.cintura.atual) : ""}</small></td>
+                <td data-label="Dose atual" class="r num">${mg(r.doseAtual)}</td>
+                <td data-label="Última pesagem" class="num">${fmtData(r.ultimaData)}</td>
+                <td data-label="Situação">${badge(r.status)}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  // ---------------------------------------------------------
+  // Tela: Detalhe do paciente
+  // ---------------------------------------------------------
+  let graficoAtual = null;
+
+  function telaPaciente(id) {
+    const p = Store.paciente(id);
+    if (!p) {
+      cabecalho("Paciente não encontrado", `<a href="#/pacientes">← Pacientes</a>`);
+      $("#view").innerHTML = `<div class="card empty"><h3>Esse paciente não existe mais.</h3><a class="btn btn--ghost" href="#/pacientes">Voltar</a></div>`;
+      return;
+    }
+    const r = resumo(p);
+
+    cabecalho(
+      p.nome,
+      `<a href="#/pacientes">← Pacientes</a>${p.publico ? " · " + esc(p.publico) : ""}`,
+      `<button class="btn btn--primary" data-action="registrar" data-id="${esc(p.id)}">${ICON.scale}Registrar pesagem</button>
+       <button class="btn btn--ghost btn--hide-sm" data-action="registrar-medidas" data-id="${esc(p.id)}">${ICON.ruler}Medidas</button>
+       <button class="btn btn--ghost" data-action="editar-paciente" data-id="${esc(p.id)}">${ICON.edit}<span class="btn--hide-sm">Editar</span></button>
+       <button class="icon-btn" data-action="excluir-paciente" data-id="${esc(p.id)}" aria-label="Excluir paciente" title="Excluir paciente">${ICON.trash}</button>`
+    );
+
+    const pontos = [{ data: p.dataInicio, peso: p.pesoInicial, dose: p.doseInicial, inicio: true }]
+      .concat(r.regsPeso.map((x) => ({ data: x.data, peso: x.peso, dose: x.doseMg })))
+      .filter((x) => x.data && x.peso != null);
+
+    // Histórico (mais recente primeiro), com variação semanal e total
+    const hist = r.regsPeso.map((reg, i) => {
+      const ant = i > 0 ? r.regsPeso[i - 1].peso : p.pesoInicial;
+      return { reg, variacao: ant - reg.peso, total: p.pesoInicial - reg.peso, semana: Math.round(diasEntre(p.dataInicio, reg.data) / 7) };
+    }).reverse();
+
+    // Medidas corporais
+    const cint = r.medidas.cintura;
+    const histMed = r.regs.filter((x) => MEDIDAS.some(({ k }) => x[k] != null)).reverse();
+    const pontosCintura = (p.cinturaInicial != null ? [{ data: p.dataInicio, peso: p.cinturaInicial, inicio: true }] : [])
+      .concat(r.regs.filter((x) => x.cintura != null).map((x) => ({ data: x.data, peso: x.cintura })))
+      .filter((x) => x.data);
+    const iniciaisMed = MEDIDAS.filter(({ k }) => p[k + "Inicial"] != null);
+
+    const cardMedidas = `
+      <section class="card">
+        <div class="card__head"><div><h2>Medidas corporais</h2><p>Em centímetros, comparadas ao início do tratamento</p></div>
+          <button class="btn btn--ghost btn--sm" data-action="registrar-medidas" data-id="${esc(p.id)}">${ICON.plus}Registrar medidas</button></div>
+        <div class="card__body stack">
+          ${!r.temMedidas ? `<p class="muted">Nenhuma medida registrada. Informe as medidas iniciais em <b>Editar → Medidas iniciais</b> e, a cada pesagem, use a aba <b>Medidas corporais</b>.</p>` : `
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Medida</th><th class="r">Inicial</th><th class="r">Atual</th><th class="r">Diferença</th></tr></thead>
+              <tbody>${MEDIDAS.filter(({ k }) => r.medidas[k].inicial != null).map(({ k, nome }) => {
+                const md = r.medidas[k];
+                return `<tr><td><b>${nome}</b></td><td class="r num">${cm(md.inicial)}</td>
+                  <td class="r num">${cm(md.atual)}${md.dataAtual ? `<br><small class="muted">${fmtData(md.dataAtual)}</small>` : ""}</td>
+                  <td class="r num">${md.perdido != null ? perdaHtml(md.perdido, " cm") : '<span class="muted">—</span>'}</td></tr>`;
+              }).join("")}</tbody>
+            </table>
+          </div>
+          <div>
+            <h3 style="font-size:14px;margin-bottom:8px">Evolução da cintura</h3>
+            <div class="chart" id="graficoCintura"></div>
+          </div>
+          ${histMed.length || iniciaisMed.length ? `
+          <div class="table-wrap" style="margin:0 -20px">
+            <table class="table-cards">
+              <thead><tr><th>Data</th>${MEDIDAS.map(({ nome }) => `<th class="r">${nome}</th>`).join("")}<th></th></tr></thead>
+              <tbody>
+                ${histMed.map((reg) => `<tr>
+                  <td data-label="Data" class="num c-full"><b>${fmtData(reg.data)}</b></td>
+                  ${MEDIDAS.map(({ k, nome }) => `<td data-label="${nome}" class="r num">${cm(reg[k])}</td>`).join("")}
+                  <td class="r"><button class="icon-btn" data-action="editar-registro" data-aba="medidas" data-id="${esc(reg.id)}" aria-label="Editar medidas de ${fmtData(reg.data)}">${ICON.edit}</button></td>
+                </tr>`).join("")}
+                ${iniciaisMed.length ? `<tr>
+                  <td data-label="Data" class="num c-full">${fmtData(p.dataInicio)} <span class="tag">Início</span></td>
+                  ${MEDIDAS.map(({ k, nome }) => `<td data-label="${nome}" class="r num">${cm(p[k + "Inicial"])}</td>`).join("")}
+                  <td class="r"><button class="icon-btn" data-action="editar-paciente" data-aba="medidas" data-id="${esc(p.id)}" aria-label="Editar medidas iniciais">${ICON.edit}</button></td>
+                </tr>` : ""}
+              </tbody>
+            </table>
+          </div>` : ""}`}
+        </div>
+      </section>`;
+
+    $("#view").innerHTML = `
+      <section class="profile">
+        <div><span>Início</span><b class="num">${fmtData(p.dataInicio)}</b><small>${r.semanas} semanas de acompanhamento</small></div>
+        <div><span>Peso inicial</span><b>${kg(p.pesoInicial)}</b><small>dose inicial ${mg(p.doseInicial)}</small></div>
+        <div><span>Peso atual</span><b>${kg(r.pesoAtual)}</b><small>${r.ultimaData ? "em " + fmtData(r.ultimaData) : "sem pesagens"}</small></div>
+        <div><span>Peso perdido</span><b>${perdaHtml(r.perdido)}</b><small>${pct(r.perdidoPct)} do peso inicial</small></div>
+        <div><span>Cintura</span><b>${cint.perdido != null ? perdaHtml(cint.perdido, " cm") : cm(cint.atual)}</b>
+          <small>${cint.atual != null ? (cint.perdido != null ? "atual " + cm(cint.atual) + " · início " + cm(cint.inicial) : "medida inicial") : "sem medidas"}</small></div>
+        <div><span>Dose atual</span><b>${mg(r.doseAtual)}</b><small>${badge(r.status)}</small></div>
+        <div><span>${p.pesoMeta ? "Meta" : "IMC"}</span>
+          ${p.pesoMeta
+            ? `<b>${kg(p.pesoMeta)}</b><small>${r.metaProg != null ? Math.round(r.metaProg * 100) + "% do caminho" : "—"}</small>${r.metaProg != null ? `<div class="progress" role="progressbar" aria-valuenow="${Math.round(r.metaProg * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${r.metaProg * 100}%"></i></div>` : ""}`
+            : `<b class="num">${r.imc ? nf1.format(r.imc) : "—"}</b><small>${r.imc ? "kg/m²" : "informe a altura"}</small>`}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card__head"><div><h2>Evolução do peso</h2><p>Peso em kg por data de pesagem${p.pesoMeta ? " · linha tracejada = meta" : ""}</p></div></div>
+        <div class="card__body"><div class="chart" id="grafico"></div></div>
+      </section>
+
+      ${cardMedidas}
+
+      <section class="card">
+        <div class="card__head"><div><h2>Histórico de pesagens</h2><p>${r.regsPeso.length} pesagem(ns)</p></div>
+          <button class="btn btn--ghost btn--sm" data-action="registrar" data-id="${esc(p.id)}">${ICON.plus}Adicionar</button></div>
+        <div class="card__body" style="padding:12px 0 0">
+          <div class="table-wrap">
+            <table class="table-cards">
+              <thead><tr><th>Data</th><th>Semana</th><th class="r">Peso</th><th class="r">Variação</th><th class="r">Total perdido</th><th class="r">Cintura</th><th class="r">Dose</th><th>Observação</th><th></th></tr></thead>
+              <tbody>
+                ${hist.map(({ reg, variacao, total, semana }) => `
+                  <tr>
+                    <td data-label="Data" class="num"><b>${fmtData(reg.data)}</b></td>
+                    <td data-label="Semana" class="num">Sem. ${semana}</td>
+                    <td data-label="Peso" class="r num"><b>${kg(reg.peso)}</b></td>
+                    <td data-label="Variação" class="r num">${perdaHtml(variacao)}</td>
+                    <td data-label="Total perdido" class="r num">${perdaHtml(total)}</td>
+                    <td data-label="Cintura" class="r num">${cm(reg.cintura)}</td>
+                    <td data-label="Dose" class="r num">${mg(reg.doseMg)}</td>
+                    <td data-label="Observação" class="c-full">${reg.observacao ? esc(reg.observacao) : '<span class="muted">—</span>'}</td>
+                    <td class="r c-full" style="white-space:nowrap">
+                      <button class="icon-btn" data-action="editar-registro" data-id="${esc(reg.id)}" aria-label="Editar pesagem de ${fmtData(reg.data)}">${ICON.edit}</button>
+                      <button class="icon-btn" data-action="excluir-registro" data-id="${esc(reg.id)}" aria-label="Excluir pesagem de ${fmtData(reg.data)}">${ICON.trash}</button>
+                    </td>
+                  </tr>`).join("")}
+                <tr>
+                  <td data-label="Data" class="num">${fmtData(p.dataInicio)}</td>
+                  <td data-label="Semana"><span class="tag">Início</span></td>
+                  <td data-label="Peso" class="r num"><b>${kg(p.pesoInicial)}</b></td>
+                  <td data-label="Variação" class="r c-hide">—</td><td data-label="Total perdido" class="r c-hide">—</td>
+                  <td data-label="Cintura" class="r num">${cm(p.cinturaInicial)}</td>
+                  <td data-label="Dose" class="r num">${mg(p.doseInicial)}</td>
+                  <td class="c-hide"></td><td class="c-hide"></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      ${p.observacoes || p.telefone || p.altura ? `
+      <section class="card"><div class="card__head"><h2>Informações</h2></div>
+        <div class="card__body stack">
+          ${p.telefone ? `<p><span class="muted">Telefone:</span> ${esc(p.telefone)}</p>` : ""}
+          ${p.altura ? `<p><span class="muted">Altura:</span> ${p.altura} cm${r.imc ? ` · <span class="muted">IMC atual:</span> ${nf1.format(r.imc)}` : ""}</p>` : ""}
+          ${p.observacoes ? `<p style="white-space:pre-wrap">${esc(p.observacoes)}</p>` : ""}
+        </div></section>` : ""}`;
+
+    graficoAtual = () => {
+      desenharGrafico($("#grafico"), pontos, p.pesoMeta, "kg");
+      desenharGrafico($("#graficoCintura"), pontosCintura, null, "cm");
+    };
+    graficoAtual();
+  }
+
+  // ---------------------------------------------------------
+  // Gráfico de linha (SVG) com crosshair + tooltip
+  // ---------------------------------------------------------
+  function desenharGrafico(el, pontos, meta, unidade = "kg") {
+    if (!el) return;
+    const fv = unidade === "cm" ? cm : kg;
+    if (pontos.length < 2) {
+      el.innerHTML = `<div class="chart-empty">${unidade === "cm"
+        ? "Registre ao menos duas medidas de cintura (ou a inicial + uma nova) para ver a evolução."
+        : "Registre a primeira pesagem para ver a evolução."}</div>`;
+      return;
+    }
+    const W = Math.max(280, el.clientWidth);
+    const H = W < 520 ? 220 : 280;
+    const m = { l: 44, r: 20, t: 18, b: 30 };
+
+    const ts = pontos.map((p) => dt(p.data).getTime());
+    let t0 = Math.min(...ts), t1 = Math.max(...ts);
+    if (t0 === t1) t1 = t0 + 864e5;
+
+    const valores = pontos.map((p) => p.peso).concat(meta ? [meta] : []);
+    let y0 = Math.min(...valores) - 1, y1 = Math.max(...valores) + 1;
+    const bruto = (y1 - y0) / 4;
+    const pot = Math.pow(10, Math.floor(Math.log10(bruto)));
+    const n = bruto / pot;
+    const passo = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pot;
+    y0 = Math.floor(y0 / passo) * passo;
+    y1 = Math.ceil(y1 / passo) * passo;
+
+    const x = (t) => m.l + ((t - t0) / (t1 - t0)) * (W - m.l - m.r);
+    const y = (v) => m.t + ((y1 - v) / (y1 - y0)) * (H - m.t - m.b);
+    const xy = pontos.map((p, i) => [x(ts[i]), y(p.peso)]);
+
+    const ticksY = [];
+    for (let v = y0; v <= y1 + 1e-9; v += passo) ticksY.push(v);
+
+    const k = Math.min(pontos.length, W < 520 ? 4 : 6);
+    const idxX = [...new Set(Array.from({ length: k }, (_, i) => Math.round((i * (pontos.length - 1)) / (k - 1))))];
+
+    const linha = xy.map((c, i) => (i ? "L" : "M") + c[0].toFixed(1) + " " + c[1].toFixed(1)).join("");
+    const area = linha + `L${xy[xy.length - 1][0].toFixed(1)} ${H - m.b}L${xy[0][0].toFixed(1)} ${H - m.b}Z`;
+    const ult = xy[xy.length - 1];
+
+    el.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Gráfico da evolução ${unidade === "cm" ? "da cintura" : "do peso"}, de ${fv(pontos[0].peso)} a ${fv(pontos[pontos.length - 1].peso)}">
+        <g class="grid">${ticksY.map((v) => `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/>`).join("")}</g>
+        <g class="axis">
+          ${ticksY.map((v) => `<text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${nfDose.format(v)}</text>`).join("")}
+          ${idxX.map((i, j) => `<text x="${xy[i][0]}" y="${H - 8}" text-anchor="${j === 0 ? "start" : j === idxX.length - 1 ? "end" : "middle"}">${fmtCurta(pontos[i].data)}</text>`).join("")}
+        </g>
+        ${meta ? `<line class="ref" x1="${m.l}" x2="${W - m.r}" y1="${y(meta)}" y2="${y(meta)}"/><text class="ref-label" x="${m.l + 6}" y="${y(meta) - 6}">Meta ${kg(meta)}</text>` : ""}
+        <path class="area" d="${area}"/>
+        <path class="line" d="${linha}"/>
+        ${pontos.length <= 40 ? xy.map((c) => `<circle class="dot" cx="${c[0]}" cy="${c[1]}" r="4"/>`).join("") : ""}
+        <text class="axis" x="${Math.min(ult[0], W - m.r)}" y="${ult[1] - 12}" text-anchor="end" style="fill:var(--text);font-size:12px;font-weight:600">${fv(pontos[pontos.length - 1].peso)}</text>
+        <line class="cross" y1="${m.t}" y2="${H - m.b}"/>
+        <circle class="hot" r="6"/>
+        <rect class="hit" x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent"/>
+      </svg>
+      <div class="tooltip" role="status"></div>`;
+
+    const svg = $("svg", el), cross = $(".cross", el), hot = $(".hot", el), tip = $(".tooltip", el);
+    const mover = (ev) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((ev.clientX - box.left) / box.width) * W;
+      let i = 0;
+      xy.forEach((c, j) => { if (Math.abs(c[0] - px) < Math.abs(xy[i][0] - px)) i = j; });
+      const [cx, cy] = xy[i];
+      const p = pontos[i];
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx);
+      hot.setAttribute("cx", cx); hot.setAttribute("cy", cy);
+      const total = pontos[0].peso - p.peso;
+      tip.innerHTML = `${fmtData(p.data)}${p.inicio ? " · início" : ""}<br><b>${fv(p.peso)}</b>${unidade === "kg" ? " · " + mg(p.dose) : ""}` +
+        `${i > 0 ? `<br>Desde ${pontos[0].inicio ? "o início" : fmtData(pontos[0].data)}: ${total >= 0 ? "−" : "+"}${nf1.format(Math.abs(total))} ${unidade}` : ""}`;
+      const sx = (cx / W) * box.width, sy = (cy / H) * box.height;
+      tip.style.left = Math.max(70, Math.min(box.width - 70, sx)) + "px";
+      tip.style.top = sy + "px";
+      el.classList.add("is-hover");
+    };
+    const hit = $(".hit", el);
+    hit.addEventListener("pointermove", mover);
+    hit.addEventListener("pointerdown", mover);
+    hit.addEventListener("pointerleave", () => el.classList.remove("is-hover"));
+  }
+
+  // ---------------------------------------------------------
+  // Tela: Pesagem da semana (registro rápido em lote)
+  // ---------------------------------------------------------
+  const lote = { data: null, publico: "", busca: "" };
+
+  function telaRegistrar() {
+    lote.data ||= hoje();
+    cabecalho("Pesagem da semana", "Registre o peso e a dose de vários pacientes de uma vez");
+    const view = $("#view");
+    const ativos = Store.pacientes.filter((p) => p.ativo);
+    if (!ativos.length) { view.innerHTML = vazioInicial(); return; }
+
+    const publicos = atualizarListaPublicos();
+    view.innerHTML = `
+      <div class="filters">
+        <label class="f" style="min-width:170px"><span>Data da pesagem</span>${campoData("loteData", lote.data, 'id="loteData"')}</label>
+        <label class="f" style="min-width:170px"><span>Público</span>
+          <select id="lotePublico"><option value="">Todos</option>${publicos.map((p) => `<option ${p === lote.publico ? "selected" : ""}>${esc(p)}</option>`).join("")}</select></label>
+        <label class="f search" style="align-self:flex-end">${ICON.search}<input class="input" type="search" id="loteBusca" placeholder="Buscar paciente" value="${esc(lote.busca)}" aria-label="Buscar paciente" /></label>
+      </div>
+      <div class="card" id="loteLista"></div>`;
+
+    $("#loteData").addEventListener("change", (e) => {
+      const iso = brParaIso(e.target.value);
+      if (!iso) { toast("Data inválida. Use o formato dd/mm/aaaa.", "error"); e.target.value = isoParaBr(lote.data); return; }
+      lote.data = iso;
+      listaLote();
+    });
+    $("#lotePublico").addEventListener("change", (e) => { lote.publico = e.target.value; listaLote(); });
+    $("#loteBusca").addEventListener("input", debounce((e) => { lote.busca = e.target.value; listaLote(); }));
+    listaLote();
+  }
+
+  function listaLote() {
+    const termo = lote.busca.trim().toLowerCase();
+    const linhas = Store.pacientes
+      .filter((p) => p.ativo && (!lote.publico || p.publico === lote.publico) && (!termo || p.nome.toLowerCase().includes(termo)))
+      .map((p) => ({ p, r: resumo(p) }))
+      .map((l) => ({ ...l, feito: l.r.regs.some((x) => x.data === lote.data) }))
+      .sort((a, b) => a.feito - b.feito || a.p.nome.localeCompare(b.p.nome, "pt-BR"));
+
+    const feitos = linhas.filter((l) => l.feito).length;
+    $("#loteLista").innerHTML = `
+      <div class="card__head"><div><h2>${fmtData(lote.data)}</h2><p>${feitos} de ${linhas.length} pesados nesta data</p></div></div>
+      <div class="card__body" style="padding-top:8px">
+        ${linhas.length ? `<div class="list">${linhas.map(({ p, r, feito }) => `
+          <form class="list__item lote-item" data-id="${esc(p.id)}" style="flex-wrap:wrap">
+            <span class="avatar">${feito ? "✓" : esc(iniciais(p.nome))}</span>
+            <a class="grow" href="#/paciente/${esc(p.id)}" style="min-width:160px"><b>${esc(p.nome)}</b>
+              <small>Atual ${kg(r.pesoAtual)} · ${mg(r.doseAtual)}${r.ultimaData ? " · " + fmtData(r.ultimaData) : ""}</small></a>
+            ${feito ? `<span class="badge badge--ok">Registrado</span>` : `
+              <input class="input num" style="width:110px" name="peso" type="number" step="0.1" min="20" max="400" inputmode="decimal" placeholder="Peso kg" aria-label="Peso de ${esc(p.nome)}" required />
+              <input class="input num" style="width:100px" name="dose" type="number" step="0.5" min="0" max="30" list="listaDoses" inputmode="decimal" value="${r.doseAtual ?? ""}" aria-label="Dose em mg de ${esc(p.nome)}" />
+              <input class="input num" style="width:110px" name="cintura" type="number" step="0.1" min="30" max="250" inputmode="decimal" placeholder="Cintura cm" aria-label="Cintura em cm de ${esc(p.nome)} (opcional)" />
+              <button class="btn btn--primary btn--sm" type="submit">Salvar</button>`}
+          </form>`).join("")}</div>` : `<p class="muted">Nenhum paciente ativo com esse filtro.</p>`}
+      </div>`;
+
+    $$(".lote-item").forEach((f) =>
+      f.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const peso = Number(f.peso.value);
+        if (!f.peso.value || !(peso >= 20 && peso <= 400)) { f.peso.focus(); toast("Informe um peso válido.", "error"); return; }
+        const dose = f.dose.value === "" ? null : Number(f.dose.value);
+        const cintura = numOuNull(f.cintura.value);
+        await executar(() => Store.salvarRegistro({ pacienteId: f.dataset.id, data: lote.data, peso, doseMg: dose, cintura, observacao: "" }), "Pesagem salva");
+        listaLote();
+        const prox = $(".lote-item input[name=peso]");
+        if (prox) prox.focus();
+      })
+    );
+  }
+
+  // ---------------------------------------------------------
+  // Tela: Ajustes (armazenamento, backup, exportação)
+  // ---------------------------------------------------------
+  function telaConfig() {
+    cabecalho("Ajustes", "Conta, usuários, conexão e backup");
+    const c = Store.config;
+    const u = Store.usuario;
+    const nuvem = c.modo === "sheets";
+    const admin = u.perfil === "admin";
+    const podeRestaurar = !nuvem || admin;
+
+    $("#view").innerHTML = `
+      <section class="settings">
+        <div class="card">
+          <div class="card__head"><div><h2>Minha conta</h2><p>${nuvem ? "Login na Planilha Google" : "Senha deste navegador"}</p></div></div>
+          <div class="card__body stack">
+            <div class="person"><span class="avatar">${esc(iniciais(u.nome))}</span>
+              <div><b>${esc(u.nome)}</b><small>${nuvem ? esc(u.usuario) + " · " : ""}${admin ? "Administrador" : "Equipe"}</small></div></div>
+            <div class="row-btns">
+              <button class="btn btn--ghost" data-action="trocar-senha">Trocar senha</button>
+              <button class="btn btn--ghost" data-action="sair">Sair</button>
+            </div>
+            <p class="hint">Por segurança, o sistema sai sozinho após 30 minutos sem uso${nuvem ? " e a sessão expira em 6 horas" : ""}.</p>
+          </div>
+        </div>
+
+        ${nuvem && admin ? `
+        <div class="card">
+          <div class="card__head"><div><h2>Usuários</h2><p>Quem pode acessar o sistema</p></div>
+            <button class="btn btn--primary btn--sm" data-action="novo-usuario">${ICON.plus}Novo usuário</button></div>
+          <div class="card__body" id="listaUsuarios" style="padding-top:8px"></div>
+        </div>` : ""}
+
+        <div class="card">
+          <div class="card__head"><div><h2>Conexão</h2><p>Onde os dados ficam salvos</p></div></div>
+          <div class="card__body stack">
+            ${nuvem
+              ? `<p class="note"><strong>Planilha Google conectada.</strong> Todos os aparelhos que entram com usuário e senha veem os mesmos dados. Nada de saúde fica salvo no aparelho.</p>
+                 <p class="hint" style="word-break:break-all">${esc(c.url)}</p>`
+              : `<p class="note">Os dados ficam <strong>somente neste navegador</strong>. Se limpar os dados do navegador ou trocar de aparelho, eles não aparecem. Faça backups ou conecte a Planilha Google.</p>`}
+            <div class="row-btns"><button class="btn btn--ghost" data-action="alterar-conexao">Alterar conexão…</button></div>
+            ${nuvem ? "" : `
+            <details class="note">
+              <summary style="cursor:pointer"><strong>Como conectar a Planilha Google (5 minutos)</strong></summary>
+              <ol class="steps-list" style="margin-top:10px">
+                <li>Crie uma planilha em <b>sheets.google.com</b> com sua conta Gmail.</li>
+                <li>Menu <b>Extensões → Apps Script</b>. Apague o conteúdo e cole o arquivo <b>apps-script/Codigo.gs</b>.</li>
+                <li>Salve, escolha a função <b>configurar</b> e clique em <b>Executar</b>. Autorize e anote o <b>usuário admin e a senha provisória</b> exibidos no registro.</li>
+                <li><b>Implantar → Nova implantação → App da Web</b>. Executar como: <b>Eu</b>. Quem pode acessar: <b>Qualquer pessoa</b>.</li>
+                <li>Aqui, clique em <b>Alterar conexão</b>, cole a URL e entre com o usuário admin.</li>
+              </ol>
+              <p style="margin-top:8px">O passo a passo completo está em <b>LEIA-ME.md</b>.</p>
+            </details>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card__head"><div><h2>Backup e exportação</h2><p>${Store.pacientes.length} pacientes · ${Store.registros.length} pesagens</p></div></div>
+          <div class="card__body stack">
+            <div class="row-btns">
+              <button class="btn btn--ghost" data-action="csv-resumo">Resumo por paciente (CSV)</button>
+              <button class="btn btn--ghost" data-action="csv-pesagens">Todas as pesagens (CSV)</button>
+            </div>
+            <p class="hint">Os arquivos CSV abrem no Excel e no Google Planilhas.</p>
+            <div class="row-btns">
+              <button class="btn btn--ghost" data-action="backup">Baixar backup (.json)</button>
+              ${podeRestaurar ? `<label class="btn btn--ghost" style="cursor:pointer">Restaurar backup<input type="file" accept="application/json,.json" id="inpBackup" hidden /></label>` : ""}
+            </div>
+            ${!Store.pacientes.length && podeRestaurar ? `<button class="btn btn--ghost" data-action="exemplo">Carregar dados de exemplo</button>` : ""}
+            <p class="note note--warn"><strong>Privacidade:</strong> peso e medicação são dados de saúde (LGPD). Cada pessoa deve ter o próprio usuário, não compartilhe senhas e saia do sistema em computadores compartilhados. Arquivos exportados contêm dados sensíveis: guarde-os com cuidado.</p>
+          </div>
+        </div>
+      </section>`;
+
+    if (nuvem && admin) carregarUsuarios();
+    if (!podeRestaurar) return;
+
+    $("#inpBackup").addEventListener("change", async (e) => {
+      const arq = e.target.files[0];
+      e.target.value = "";
+      if (!arq) return;
+      let json;
+      try {
+        json = JSON.parse(await arq.text());
+        if (!Array.isArray(json.pacientes) || !Array.isArray(json.registros)) throw new Error();
+      } catch {
+        toast("Arquivo de backup inválido.", "error");
+        return;
+      }
+      const ok = await confirmar(
+        "Restaurar backup?",
+        `Isso substitui TODOS os dados atuais${Store.modo === "sheets" ? " (inclusive na planilha)" : ""} por ${json.pacientes.length} pacientes e ${json.registros.length} pesagens do arquivo.`,
+        "Restaurar"
+      );
+      if (!ok) return;
+      await executar(() => Store.substituirTudo(json), "Backup restaurado");
+      telaConfig();
+    });
+  }
+
+  // ---------------------------------------------------------
+  // Exportações
+  // ---------------------------------------------------------
+  function baixar(nome, conteudo, tipo) {
+    const blob = new Blob([conteudo], { type: tipo });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = nome;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  const csvCel = (v) => {
+    if (v === null || v === undefined) return "";
+    if (typeof v === "number") return String(Math.round(v * 100) / 100).replace(".", ",");
+    const s = String(v);
+    return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const csv = (linhas) => "﻿" + linhas.map((l) => l.map(csvCel).join(";")).join("\r\n");
+
+  function exportarResumo() {
+    const linhas = [["Paciente", "Telefone", "Público", "Situação", "Data início", "Peso inicial (kg)", "Peso atual (kg)", "Peso perdido (kg)", "Perdido (%)", "Dose inicial (mg)", "Dose atual (mg)", "Última pesagem", "Nº pesagens", "Peso meta (kg)",
+      ...MEDIDAS.flatMap(({ nome }) => [`${nome} inicial (cm)`, `${nome} atual (cm)`, `${nome} perdida (cm)`])]];
+    Store.pacientes.forEach((p) => {
+      const r = resumo(p);
+      linhas.push([p.nome, p.telefone, p.publico, r.status.txt, fmtData(p.dataInicio), p.pesoInicial, r.pesoAtual, r.perdido, r.perdidoPct, p.doseInicial, r.doseAtual, fmtData(r.ultimaData), r.regsPeso.length, p.pesoMeta,
+        ...MEDIDAS.flatMap(({ k }) => [r.medidas[k].inicial, r.medidas[k].atual, r.medidas[k].perdido])]);
+    });
+    baixar(`resumo-pacientes-${hoje()}.csv`, csv(linhas), "text/csv;charset=utf-8");
+  }
+
+  function exportarPesagens() {
+    const linhas = [["Paciente", "Público", "Data início", "Peso inicial (kg)", "Data", "Peso (kg)", "Dose (mg)", "Variação (kg)", "Total perdido (kg)",
+      ...MEDIDAS.map(({ nome }) => `${nome} (cm)`), "Observação"]];
+    Store.pacientes.forEach((p) => {
+      let ant = p.pesoInicial;
+      Store.registrosDe(p.id).forEach((reg) => {
+        const temPeso = reg.peso != null;
+        linhas.push([p.nome, p.publico, fmtData(p.dataInicio), p.pesoInicial, fmtData(reg.data), reg.peso, reg.doseMg,
+          temPeso && ant != null ? ant - reg.peso : null, temPeso ? p.pesoInicial - reg.peso : null,
+          ...MEDIDAS.map(({ k }) => reg[k]), reg.observacao]);
+        if (temPeso) ant = reg.peso;
+      });
+    });
+    baixar(`pesagens-${hoje()}.csv`, csv(linhas), "text/csv;charset=utf-8");
+  }
+
+  // ---------------------------------------------------------
+  // Dados de exemplo
+  // ---------------------------------------------------------
+  function gerarExemplo() {
+    const base = [
+      ["Paciente Exemplo 1", "Particular", 98.4, 12, 80, 165],
+      ["Paciente Exemplo 2", "Clínica Centro", 112.0, 20, 90, 178],
+      ["Paciente Exemplo 3", "Particular", 86.7, 6, 72, 160],
+      ["Paciente Exemplo 4", "Convênio", 104.2, 16, 85, 170],
+      ["Paciente Exemplo 5", "Clínica Centro", 92.5, 9, 78, 168],
+      ["Paciente Exemplo 6", "Convênio", 120.3, 3, 95, 182],
+    ];
+    const pacientes = [], registros = [];
+    base.forEach(([nome, publico, peso, semanas, meta, altura], k) => {
+      const id = Store.uid() + k;
+      const inicio = addDias(hoje(), -7 * semanas - (k % 3));
+      const r1 = (v) => Math.round(v * 10) / 10;
+      const ini = { cintura: r1(peso * 1.02), abdomen: r1(peso * 1.1), quadril: r1(peso * 1.15), braco: r1(peso * 0.35), coxa: r1(peso * 0.6) };
+      pacientes.push({ id, nome, telefone: "", publico, dataInicio: inicio, pesoInicial: peso, doseInicial: 2.5, pesoMeta: meta, altura, observacoes: "", ativo: true,
+        cinturaInicial: ini.cintura, abdomenInicial: ini.abdomen, quadrilInicial: ini.quadril, bracoInicial: ini.braco, coxaInicial: ini.coxa });
+      let atual = peso;
+      const ultimaSemana = k === 3 ? semanas - 2 : semanas; // um paciente atrasado
+      for (let s = 1; s <= ultimaSemana; s++) {
+        atual -= 0.4 + Math.random() * 0.9 - (s % 5 === 0 ? 0.8 : 0);
+        const dose = Math.min(15, 2.5 * (1 + Math.floor((s - 1) / 4)));
+        const perda = peso - atual;
+        const med = s % 2 === 0 // medidas a cada 2 semanas
+          ? { cintura: r1(ini.cintura - perda * 0.9), abdomen: r1(ini.abdomen - perda * 1.0), quadril: r1(ini.quadril - perda * 0.6), braco: r1(ini.braco - perda * 0.15), coxa: r1(ini.coxa - perda * 0.3) }
+          : {};
+        registros.push({ id: Store.uid() + k + "_" + s, pacienteId: id, data: addDias(inicio, 7 * s), peso: r1(atual), doseMg: dose, ...med, observacao: s === 5 ? "Leve náusea nos 2 primeiros dias" : "" });
+      }
+    });
+    return { pacientes, registros };
+  }
+
+  // ---------------------------------------------------------
+  // Modal: paciente
+  // ---------------------------------------------------------
+  function abrirPaciente(id, aba = "dados") {
+    const dlg = $("#dlgPaciente");
+    const f = $("#formPaciente");
+    f.reset();
+    $$(".f", f).forEach((x) => x.classList.remove("is-invalid"));
+    const p = id ? Store.paciente(id) : null;
+    $("#dlgPacienteTitle").textContent = p ? "Editar paciente" : "Novo paciente";
+    atualizarListaPublicos();
+    const v = p || { dataInicio: hoje(), doseInicial: 2.5, ativo: true };
+    ["id", "nome", "telefone", "publico", "pesoInicial", "doseInicial", "pesoMeta", "altura", "observacoes", ...MEDIDAS.map(({ k }) => k + "Inicial")].forEach((k) => {
+      f.elements[k].value = v[k] ?? "";
+    });
+    f.elements.dataInicio.value = isoParaBr(v.dataInicio);
+    f.elements.ativo.value = String(v.ativo !== false);
+    mostrarAba(f, aba);
+    dlg.showModal();
+    setTimeout(() => (aba === "medidas" ? f.elements.cinturaInicial : f.elements.nome).focus(), 50);
+  }
+
+  $("#formPaciente").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    let valido = true;
+    ["nome", "dataInicio", "pesoInicial"].forEach((k) => {
+      let ok = f.elements[k].checkValidity() && f.elements[k].value.trim() !== "";
+      if (k === "dataInicio" && ok) ok = !!brParaIso(f.elements[k].value);
+      f.elements[k].closest(".f").classList.toggle("is-invalid", !ok);
+      if (!ok) valido = false;
+    });
+    if (!valido) {
+      mostrarAba(f, "dados");
+      toast(f.elements.dataInicio.value && !brParaIso(f.elements.dataInicio.value) ? "Data de início inválida. Use dd/mm/aaaa." : "Preencha os campos obrigatórios.", "error");
+      return;
+    }
+    const medInvalida = MEDIDAS.find(({ k }) => !f.elements[k + "Inicial"].checkValidity());
+    if (medInvalida) { mostrarAba(f, "medidas"); toast(`Valor de ${medInvalida.nome.toLowerCase()} fora do intervalo esperado.`, "error"); return; }
+
+    const dados = Object.fromEntries(new FormData(f));
+    dados.dataInicio = brParaIso(dados.dataInicio);
+    dados.ativo = dados.ativo === "true";
+    const novo = !dados.id;
+    const p = await executar(() => Store.salvarPaciente(dados), novo ? "Paciente cadastrado" : "Paciente atualizado");
+    $("#dlgPaciente").close();
+    if (novo) location.hash = "#/paciente/" + p.id;
+    else render();
+  });
+
+  // ---------------------------------------------------------
+  // Modal: pesagem
+  // ---------------------------------------------------------
+  function abrirRegistro({ pacienteId = "", registroId = "", aba = "dados" } = {}) {
+    const ativos = Store.pacientes.filter((p) => p.ativo || p.id === pacienteId).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+    if (!ativos.length) { toast("Cadastre um paciente primeiro."); abrirPaciente(); return; }
+
+    const f = $("#formRegistro");
+    f.reset();
+    $$(".f", f).forEach((x) => x.classList.remove("is-invalid"));
+    const reg = registroId ? Store.registros.find((r) => r.id === registroId) : null;
+    if (reg) pacienteId = reg.pacienteId;
+
+    f.pacienteId.innerHTML = `<option value="">Selecione…</option>` + ativos.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}${p.publico ? " — " + esc(p.publico) : ""}</option>`).join("");
+    f.pacienteId.value = pacienteId;
+    f.pacienteId.disabled = !!reg;
+    f.id.value = reg ? reg.id : "";
+    f.data.value = isoParaBr(reg ? reg.data : hoje());
+    f.peso.value = reg ? reg.peso ?? "" : "";
+    f.observacao.value = reg ? reg.observacao : "";
+    MEDIDAS.forEach(({ k }) => { f.elements[k].value = reg ? reg[k] ?? "" : ""; });
+    if (reg) f.doseMg.value = reg.doseMg ?? "";
+    else if (pacienteId && aba !== "medidas") f.doseMg.value = resumo(Store.paciente(pacienteId)).doseAtual ?? "";
+    $("#dlgRegistroTitle").textContent = reg ? "Editar registro" : aba === "medidas" ? "Registrar medidas" : "Registrar pesagem";
+
+    mostrarAba(f, aba);
+    dicaRegistro();
+    chipsDose();
+    $("#dlgRegistro").showModal();
+    setTimeout(() => (!pacienteId ? f.pacienteId : aba === "medidas" ? f.elements.cintura : f.peso).focus(), 50);
+  }
+
+  function chipsDose() {
+    const f = $("#formRegistro");
+    const atual = Number(f.doseMg.value);
+    $("#doseChips").innerHTML = DOSES.map((d) => `<button type="button" data-dose="${d}" class="${atual === d ? "is-active" : ""}">${nfDose.format(d)} mg</button>`).join("");
+  }
+
+  function dicaRegistro() {
+    const f = $("#formRegistro");
+    const p = Store.paciente(f.pacienteId.value);
+    const hint = $("#registroHint");
+    if (!p) { hint.textContent = ""; return; }
+    const r = resumo(p);
+    const dataIso = brParaIso(f.data.value);
+    const msgs = [`Último peso: ${kg(r.pesoAtual)}${r.ultimaData ? " em " + fmtData(r.ultimaData) : " (inicial)"} · dose ${mg(r.doseAtual)}.`];
+    const peso = Number(f.peso.value);
+    if (peso && r.pesoAtual && Math.abs(peso - r.pesoAtual) >= 5) msgs.push("⚠️ Diferença de " + nf1.format(Math.abs(peso - r.pesoAtual)) + " kg em relação à última pesagem — confira o valor.");
+    if (f.data.value.length === 10 && !dataIso) msgs.push("⚠️ Data inválida — use dd/mm/aaaa.");
+    if (dataIso && !f.id.value && r.regs.some((x) => x.data === dataIso)) msgs.push("⚠️ Já existe um registro nesta data.");
+    if (dataIso && p.dataInicio && dataIso < p.dataInicio) msgs.push("⚠️ Data anterior ao início do acompanhamento.");
+    hint.textContent = msgs.join(" ");
+
+    // Medidas anteriores como referência
+    const ref = MEDIDAS.filter(({ k }) => r.medidas[k].atual != null).map(({ k, nome }) => `${nome} ${cm(r.medidas[k].atual)}`);
+    $("#medidasHint").textContent = ref.length
+      ? `Últimas medidas: ${ref.join(" · ")}. Preencha as que foram tiradas nesta data.`
+      : "Medidas em centímetros. Preencha as que foram tiradas nesta data.";
+  }
+
+  $("#formRegistro").addEventListener("input", (e) => {
+    if (e.target.name === "doseMg") chipsDose();
+    dicaRegistro();
+  });
+  $("#formRegistro").addEventListener("change", (e) => {
+    if (e.target.name === "pacienteId") {
+      const p = Store.paciente(e.target.value);
+      if (p && !e.currentTarget.id.value) e.currentTarget.doseMg.value = resumo(p).doseAtual ?? "";
+      chipsDose();
+      dicaRegistro();
+    }
+  });
+  $("#doseChips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-dose]");
+    if (!b) return;
+    $("#formRegistro").doseMg.value = b.dataset.dose;
+    chipsDose();
+  });
+
+  $("#formRegistro").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const marcar = (nome, ok) => f.elements[nome].closest(".f").classList.toggle("is-invalid", !ok);
+    $$(".f", f).forEach((x) => x.classList.remove("is-invalid"));
+
+    if (!f.pacienteId.value) { marcar("pacienteId", false); toast("Selecione o paciente.", "error"); return; }
+    const dataIso = brParaIso(f.data.value);
+    if (!dataIso) { marcar("data", false); toast("Data inválida. Use dd/mm/aaaa.", "error"); return; }
+
+    const medidas = {};
+    MEDIDAS.forEach(({ k }) => { medidas[k] = numOuNull(f.elements[k].value); });
+    const temMedida = MEDIDAS.some(({ k }) => medidas[k] != null);
+    const medInvalida = MEDIDAS.find(({ k }) => !f.elements[k].checkValidity());
+    if (medInvalida) { mostrarAba(f, "medidas"); marcar(medInvalida.k, false); toast(`Valor de ${medInvalida.nome.toLowerCase()} fora do intervalo esperado.`, "error"); return; }
+
+    // Peso é obrigatório, exceto quando o registro tem só medidas corporais
+    const pesoVazio = f.peso.value === "";
+    if ((pesoVazio && !temMedida) || (!pesoVazio && !f.peso.checkValidity())) {
+      mostrarAba(f, "dados");
+      marcar("peso", false);
+      toast(pesoVazio ? "Informe o peso ou ao menos uma medida corporal." : "Peso fora do intervalo esperado.", "error");
+      return;
+    }
+
+    const dados = {
+      id: f.id.value || undefined,
+      pacienteId: f.pacienteId.value,
+      data: dataIso,
+      peso: pesoVazio ? null : Number(f.peso.value),
+      doseMg: f.doseMg.value === "" ? null : Number(f.doseMg.value),
+      ...medidas,
+      observacao: f.observacao.value.trim(),
+    };
+    await executar(() => Store.salvarRegistro(dados), pesoVazio ? "Medidas salvas" : "Registro salvo");
+    $("#dlgRegistro").close();
+    render();
+  });
+
+  // fechar modais
+  $$("dialog").forEach((d) => {
+    d.addEventListener("click", (e) => {
+      if (d.id === "dlgSenha" && senhaObrigatoria) return;
+      if (e.target.closest("[data-close]") || e.target === d) d.close();
+    });
+  });
+
+  // ---------------------------------------------------------
+  // Ações globais (delegação)
+  // ---------------------------------------------------------
+  document.addEventListener("click", async (e) => {
+    const linha = e.target.closest("tr[data-href]");
+    if (linha && !e.target.closest("a,button")) { location.hash = linha.dataset.href; return; }
+
+    const el = e.target.closest("[data-action]");
+    if (!el) return;
+    const { action, id } = el.dataset;
+
+    switch (action) {
+      case "novo-paciente": abrirPaciente(); break;
+      case "editar-paciente": abrirPaciente(id, el.dataset.aba); break;
+      case "registrar": abrirRegistro({ pacienteId: id }); break;
+      case "registrar-medidas": abrirRegistro({ pacienteId: id, aba: "medidas" }); break;
+      case "editar-registro": abrirRegistro({ registroId: id, aba: el.dataset.aba }); break;
+
+      case "excluir-paciente": {
+        const p = Store.paciente(id);
+        const n = Store.registrosDe(id).length;
+        if (await confirmar("Excluir paciente?", `${p.nome} e ${n} pesagem(ns) serão apagados permanentemente. Para apenas pausar o acompanhamento, edite e marque como Inativo.`)) {
+          await executar(() => Store.excluirPaciente(id), "Paciente excluído");
+          location.hash = "#/pacientes";
+        }
+        break;
+      }
+      case "excluir-registro": {
+        const r = Store.registros.find((x) => x.id === id);
+        if (await confirmar("Excluir pesagem?", `A pesagem de ${fmtData(r.data)} (${kg(r.peso)}) será apagada.`)) {
+          await executar(() => Store.excluirRegistro(id), "Pesagem excluída");
+          render();
+        }
+        break;
+      }
+      case "exemplo":
+        await executar(() => Store.substituirTudo(gerarExemplo()), "Dados de exemplo carregados");
+        location.hash = "#/painel";
+        render();
+        break;
+      case "csv-resumo": exportarResumo(); break;
+      case "csv-pesagens": exportarPesagens(); break;
+      case "backup":
+        baixar(`backup-controle-peso-${hoje()}.json`, JSON.stringify({ versao: 1, exportadoEm: new Date().toISOString(), ...Store.exportar() }, null, 2), "application/json");
+        break;
+      case "sair":
+        await Store.logout();
+        location.hash = "#/painel";
+        mostrarLogin("Você saiu do sistema.", true);
+        break;
+      case "trocar-senha": abrirSenha(false); break;
+      case "alterar-conexao":
+        if (await confirmar("Alterar conexão?", "Você sairá do sistema para escolher outra forma de salvar os dados.", "Continuar")) {
+          await Store.logout();
+          mostrarLogin();
+          abrirConfigAuth();
+        }
+        break;
+      case "novo-usuario": abrirUsuario(); break;
+      case "editar-usuario": abrirUsuario(id); break;
+      case "excluir-usuario": {
+        const alvo = usuariosCache.find((x) => x.id === id);
+        if (alvo && (await confirmar("Excluir usuário?", `${alvo.nome} (${alvo.usuario}) perderá o acesso. Para bloquear temporariamente, edite e marque como Bloqueado.`))) {
+          await executar(() => Store.excluirUsuario(id), "Usuário excluído");
+          carregarUsuarios();
+        }
+        break;
+      }
+    }
+  });
+
+  // ---------------------------------------------------------
+  // Senhas
+  // ---------------------------------------------------------
+  function validarSenhaForte(s) {
+    if (!s || s.length < 8) throw new Error("A senha deve ter pelo menos 8 caracteres.");
+    if (!/[a-zA-Z]/.test(s) || !/[0-9]/.test(s)) throw new Error("A senha deve ter letras e números.");
+  }
+
+  // mostrar/ocultar senha
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ver-senha]");
+    if (!b) return;
+    const inp = b.parentElement.querySelector("input");
+    const ver = inp.type === "password";
+    inp.type = ver ? "text" : "password";
+    b.setAttribute("aria-label", ver ? "Ocultar senha" : "Mostrar senha");
+    b.innerHTML = ver ? ICON.olhoFechado : ICON.olho;
+  });
+
+  let senhaObrigatoria = false;
+
+  function abrirSenha(obrigatoria) {
+    senhaObrigatoria = obrigatoria;
+    const f = $("#formSenha");
+    f.reset();
+    $("#senhaMsg").textContent = "";
+    $("#senhaAviso").hidden = !obrigatoria;
+    $("#senhaFechar").hidden = obrigatoria;
+    $("#senhaCancelar").hidden = obrigatoria;
+    $("#dlgSenha").showModal();
+    setTimeout(() => f.atual.focus(), 50);
+  }
+
+  $("#dlgSenha").addEventListener("cancel", (e) => { if (senhaObrigatoria) e.preventDefault(); });
+
+  $("#formSenha").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const msg = $("#senhaMsg");
+    msg.textContent = "";
+    try {
+      if (!f.atual.value) throw new Error("Informe a senha atual.");
+      validarSenhaForte(f.nova.value);
+      if (f.nova.value !== f.confirma.value) throw new Error("A confirmação não confere com a nova senha.");
+      if (f.nova.value === f.atual.value) throw new Error("A nova senha deve ser diferente da atual.");
+    } catch (err) {
+      msg.textContent = err.message;
+      return;
+    }
+    try {
+      await executar(() => Store.trocarSenha(f.atual.value, f.nova.value), "Senha alterada");
+      senhaObrigatoria = false;
+      $("#dlgSenha").close();
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+  });
+
+  // ---------------------------------------------------------
+  // Usuários (administrador, modo planilha)
+  // ---------------------------------------------------------
+  let usuariosCache = [];
+
+  async function carregarUsuarios() {
+    const el = $("#listaUsuarios");
+    if (!el) return;
+    el.innerHTML = `<p class="muted">Carregando…</p>`;
+    try {
+      usuariosCache = await Store.listarUsuarios();
+    } catch (err) {
+      if (err.code === "AUTH") { mostrarLogin(err.message); return; }
+      el.innerHTML = `<p class="hint hint--error">${esc(err.message)}</p>`;
+      return;
+    }
+    const eu = Store.usuario;
+    el.innerHTML = `<div class="list">${usuariosCache
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
+      .map((u) => `
+        <div class="list__item">
+          <span class="avatar">${esc(iniciais(u.nome))}</span>
+          <span class="grow"><b>${esc(u.nome)}${u.id === eu.id ? ' <span class="tag">você</span>' : ""}</b>
+            <small>${esc(u.usuario)} · ${u.perfil === "admin" ? "Administrador" : "Equipe"}${u.trocarSenha ? " · aguardando 1º acesso" : ""}</small></span>
+          ${u.ativo ? "" : `<span class="badge badge--off">Bloqueado</span>`}
+          <button class="icon-btn" data-action="editar-usuario" data-id="${esc(u.id)}" aria-label="Editar ${esc(u.nome)}">${ICON.edit}</button>
+          ${u.id === eu.id ? "" : `<button class="icon-btn" data-action="excluir-usuario" data-id="${esc(u.id)}" aria-label="Excluir ${esc(u.nome)}">${ICON.trash}</button>`}
+        </div>`).join("")}</div>`;
+  }
+
+  function abrirUsuario(id) {
+    const f = $("#formUsuario");
+    f.reset();
+    const u = id ? usuariosCache.find((x) => x.id === id) : null;
+    const proprio = u && u.id === Store.usuario.id;
+    $("#dlgUsuarioTitle").textContent = u ? "Editar usuário" : "Novo usuário";
+    f.elements.id.value = u ? u.id : "";
+    f.elements.nome.value = u ? u.nome : "";
+    f.elements.usuario.value = u ? u.usuario : "";
+    f.elements.usuario.disabled = !!u;
+    f.elements.perfil.value = u ? u.perfil : "equipe";
+    f.elements.ativo.value = u ? String(u.ativo) : "true";
+    f.elements.perfil.disabled = f.elements.ativo.disabled = !!proprio;
+    $("#usuarioSenhaLabel").textContent = u ? "Nova senha (deixe em branco para manter)" : "Senha provisória";
+    $("#dlgUsuario").showModal();
+    setTimeout(() => f.elements.nome.focus(), 50);
+  }
+
+  $("#formUsuario").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const novo = !f.id.value;
+    try {
+      if (!f.nome.value.trim()) throw new Error("Informe o nome.");
+      if (novo && !/^[a-z0-9._-]{3,30}$/.test(f.usuario.value.trim().toLowerCase()))
+        throw new Error("Usuário: 3 a 30 caracteres, só letras minúsculas, números, ponto, hífen ou sublinhado.");
+      if (novo || f.senha.value) validarSenhaForte(f.senha.value);
+    } catch (err) {
+      toast(err.message, "error");
+      return;
+    }
+    const dados = {
+      id: f.id.value || undefined,
+      nome: f.nome.value.trim(),
+      usuario: f.usuario.value.trim().toLowerCase(),
+      perfil: f.perfil.value,
+      ativo: f.ativo.value === "true",
+      senha: f.senha.value || undefined,
+    };
+    try {
+      await executar(() => Store.salvarUsuario(dados), novo ? "Usuário criado" : "Usuário atualizado");
+    } catch { return; }
+    $("#dlgUsuario").close();
+    carregarUsuarios();
+  });
+
+  // ---------------------------------------------------------
+  // Tela de login
+  // ---------------------------------------------------------
+  const URL_RE = /^https:\/\/script\.google\.com\/.+\/exec$/;
+
+  function authMsg(txt, ok = false) {
+    const el = $("#authMsg");
+    el.textContent = txt || "";
+    el.classList.toggle("is-ok", ok);
+  }
+
+  const campoSenha = (name, rotulo, auto) =>
+    `<label class="f pass"><span>${rotulo}</span><input type="password" name="${name}" autocomplete="${auto}" required />` +
+    `<button type="button" class="icon-btn" data-ver-senha aria-label="Mostrar senha">${ICON.olho}</button></label>`;
+
+  function mostrarLogin(msg = "", ok = false) {
+    document.body.classList.add("is-locked");
+    $$("dialog[open]").forEach((d) => { if (d.id !== "dlgConfirm") d.close(); });
+    senhaObrigatoria = false;
+    pararInatividade();
+
+    $("#authCfg").hidden = true;
+    $("#authPainel").hidden = false;
+    $("#authCfgBtn").parentElement.hidden = false;
+    const c = Store.config;
+    $("#authModo").textContent = c.modo === "sheets" ? "Planilha Google" : "Dados neste navegador";
+
+    if (c.modo === "sheets" && !c.url) { abrirConfigAuth(); authMsg(msg, ok); return; }
+
+    const f = $("#authForm");
+    if (c.modo === "sheets") {
+      $("#authTitle").textContent = "Entrar";
+      $("#authSub").textContent = "Use o usuário e a senha fornecidos pelo administrador.";
+      f.dataset.tipo = "login";
+      f.innerHTML = `
+        <label class="f"><span>Usuário</span><input name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required /></label>
+        ${campoSenha("senha", "Senha", "current-password")}
+        <button class="btn btn--primary btn--block" type="submit">Entrar</button>`;
+    } else if (!Store.temSenhaLocal()) {
+      $("#authTitle").textContent = "Crie uma senha";
+      $("#authSub").textContent = "Ela protege os dados salvos neste navegador. Se esquecer, será preciso apagar os dados locais.";
+      f.dataset.tipo = "criar";
+      f.innerHTML = `
+        ${campoSenha("senha", "Nova senha", "new-password")}
+        ${campoSenha("confirma", "Confirmar senha", "new-password")}
+        <p class="hint">Mínimo de 8 caracteres, com letras e números.</p>
+        <button class="btn btn--primary btn--block" type="submit">Criar senha e entrar</button>`;
+    } else {
+      $("#authTitle").textContent = "Entrar";
+      $("#authSub").textContent = "Digite a senha deste navegador.";
+      f.dataset.tipo = "local";
+      f.innerHTML = `
+        ${campoSenha("senha", "Senha", "current-password")}
+        <button class="btn btn--primary btn--block" type="submit">Entrar</button>
+        <button type="button" class="link" id="authEsqueci" style="align-self:center">Esqueci a senha</button>`;
+    }
+    authMsg(msg, ok);
+    setTimeout(() => { const i = $("input", f); if (i) i.focus(); }, 50);
+  }
+
+  $("#authForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const el = f.elements;
+    const btn = $("button[type=submit]", f);
+    const rotulo = btn.textContent;
+    authMsg("");
+    btn.disabled = true;
+    btn.textContent = "Aguarde…";
+    try {
+      if (f.dataset.tipo === "login") {
+        if (!el.usuario.value.trim() || !el.senha.value) throw new Error("Informe usuário e senha.");
+        await Store.login(el.usuario.value.trim().toLowerCase(), el.senha.value);
+      } else if (f.dataset.tipo === "criar") {
+        validarSenhaForte(el.senha.value);
+        if (el.senha.value !== el.confirma.value) throw new Error("As senhas não conferem.");
+        await Store.criarSenhaLocal(el.senha.value);
+      } else {
+        await Store.entrarLocal(el.senha.value);
+      }
+      await entrarNoSistema();
+    } catch (err) {
+      authMsg(err.message);
+      if (el.senha) { el.senha.value = ""; el.senha.focus(); }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = rotulo;
+    }
+  });
+
+  $("#authForm").addEventListener("click", async (e) => {
+    if (e.target.id !== "authEsqueci") return;
+    const ok = await confirmar(
+      "Apagar dados deste navegador?",
+      "A senha local não pode ser recuperada. Para criar uma nova, todos os pacientes e pesagens salvos neste navegador serão apagados. Se tiver um backup (.json), você poderá restaurá-lo depois.",
+      "Apagar e recomeçar"
+    );
+    if (!ok) return;
+    Store.apagarTudoLocal();
+    mostrarLogin("Dados locais apagados. Crie uma nova senha.", true);
+  });
+
+  // configuração de conexão a partir da tela de login
+  let authModoSel = "sheets";
+  function atualizarCfgAuth() {
+    $$("[data-auth-modo]").forEach((b) => b.classList.toggle("is-active", b.dataset.authModo === authModoSel));
+    $("#authCfgUrl").hidden = authModoSel !== "sheets";
+    $("#authCfgLocal").hidden = authModoSel !== "local";
+  }
+  function abrirConfigAuth() {
+    const c = Store.config;
+    authModoSel = c.modo;
+    $("#authPainel").hidden = true;
+    $("#authCfg").hidden = false;
+    $("#authCfgBtn").parentElement.hidden = true;
+    $("#authCfg").elements.url.value = c.url;
+    atualizarCfgAuth();
+    authMsg("");
+  }
+  $$("[data-auth-modo]").forEach((b) => b.addEventListener("click", () => { authModoSel = b.dataset.authModo; atualizarCfgAuth(); }));
+  $("#authCfgBtn").addEventListener("click", abrirConfigAuth);
+  $("#authCfgVoltar").addEventListener("click", () => {
+    if (Store.modo === "sheets" && !Store.config.url) { authMsg("Informe a URL ou escolha “Neste navegador”."); return; }
+    mostrarLogin();
+  });
+  $("#authCfg").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (authModoSel === "local") {
+      Store.salvarConfig({ modo: "local" });
+      mostrarLogin();
+      return;
+    }
+    const url = e.target.elements.url.value.trim();
+    if (!URL_RE.test(url)) { authMsg("A URL deve começar com https://script.google.com/ e terminar em /exec."); return; }
+    authMsg("Testando conexão…", true);
+    try {
+      const r = await Store.ping(url);
+      Store.salvarConfig({ modo: "sheets", url });
+      mostrarLogin(r.temUsuarios ? "Conexão OK. Entre com seu usuário." : "Conectado, mas não há usuários. Execute a função “configurar” no Apps Script.", r.temUsuarios);
+    } catch (err) {
+      authMsg(err.message);
+    }
+  });
+
+  async function entrarNoSistema() {
+    $("#loading").hidden = false;
+    try {
+      await Store.carregar();
+    } finally {
+      $("#loading").hidden = true;
+    }
+    document.body.classList.remove("is-locked");
+    authMsg("");
+    atualizarSync();
+    atualizarUsuario();
+    reiniciarInatividade();
+    render();
+
+    const u = Store.usuario;
+    if (Store.modo !== "sheets") return;
+    if (u.trocarSenha) { abrirSenha(true); return; }
+
+    // Migração: planilha vazia + dados antigos do modo local neste navegador
+    const locais = Store.dadosLocaisSalvos();
+    if (u.perfil === "admin" && !Store.pacientes.length && locais.pacientes.length) {
+      const enviar = await confirmar(
+        "Enviar dados para a planilha?",
+        `A planilha está vazia e este navegador tem ${locais.pacientes.length} pacientes e ${locais.registros.length} pesagens do modo local. Enviar para a planilha? (a cópia local será apagada do navegador)`,
+        "Enviar"
+      );
+      if (enviar) {
+        await executar(() => Store.substituirTudo(locais), "Dados enviados para a planilha");
+        Store.apagarDadosLocais();
+        render();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------
+  // Saída automática por inatividade
+  // ---------------------------------------------------------
+  const INATIVIDADE_MS = 30 * 60 * 1000;
+  let timerInativo = null;
+  function pararInatividade() { clearTimeout(timerInativo); }
+  function reiniciarInatividade() {
+    if (document.body.classList.contains("is-locked")) return;
+    clearTimeout(timerInativo);
+    timerInativo = setTimeout(async () => {
+      await Store.logout();
+      mostrarLogin("Você saiu automaticamente após 30 minutos sem uso.");
+    }, INATIVIDADE_MS);
+  }
+  const atividade = debounce(reiniciarInatividade, 1000);
+  ["pointerdown", "keydown", "scroll", "touchstart"].forEach((ev) => document.addEventListener(ev, atividade, { passive: true }));
+
+  document.addEventListener("keydown", (e) => {
+    const linha = e.target.closest && e.target.closest("tr[data-href]");
+    if (linha && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); location.hash = linha.dataset.href; }
+  });
+
+  // ---------------------------------------------------------
+  // Roteador
+  // ---------------------------------------------------------
+  function render() {
+    if (document.body.classList.contains("is-locked")) return;
+    const [rota, param] = (location.hash.replace(/^#\/?/, "") || "painel").split("/");
+    graficoAtual = null;
+    const menu = rota === "paciente" ? "pacientes" : rota;
+    $$(".menu a").forEach((a) => {
+      const ativo = a.dataset.route === menu;
+      a.classList.toggle("is-active", ativo);
+      if (ativo) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+
+    switch (rota) {
+      case "pacientes": telaPacientes(); break;
+      case "paciente": telaPaciente(decodeURIComponent(param || "")); break;
+      case "registrar": telaRegistrar(); break;
+      case "config": telaConfig(); break;
+      default: telaPainel();
+    }
+  }
+
+  window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); $("#view").focus({ preventScroll: true }); });
+  window.addEventListener("resize", debounce(() => graficoAtual && graficoAtual(), 200));
+
+  // ---------------------------------------------------------
+  // Início
+  // ---------------------------------------------------------
+  (async () => {
+    Store.carregarConfig();
+    if (!Store.autenticado()) { mostrarLogin(); return; }
+    try {
+      await entrarNoSistema();
+    } catch (err) {
+      mostrarLogin(err.message);
+    }
+  })();
+})();

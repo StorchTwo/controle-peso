@@ -1,0 +1,409 @@
+/**
+ * ==========================================================
+ * Controle Semanal de Peso — API em Google Apps Script
+ * ==========================================================
+ * Cole este arquivo em: Planilha Google → Extensões → Apps Script.
+ *
+ * 1. Execute a função `configurar` uma vez (menu ▶ Executar).
+ *    Ela cria as abas e o usuário "admin" com uma SENHA PROVISÓRIA
+ *    (veja em "Registro de execução"). No primeiro acesso o sistema
+ *    pede para trocar a senha.
+ * 2. Implantar → Nova implantação → Tipo: App da Web
+ *      Executar como: Eu
+ *      Quem pode acessar: Qualquer pessoa
+ * 3. Copie a URL (termina em /exec) e cole no sistema.
+ *
+ * Esqueceu a senha do admin? Execute `redefinirSenhaAdmin`.
+ *
+ * Sempre que alterar este código: Implantar → Gerenciar implantações
+ * → editar (lápis) → Versão: "Nova versão" → Implantar.
+ */
+
+const ABAS = {
+  pacientes: {
+    nome: 'Pacientes',
+    // Novas colunas sempre no FINAL da lista (a planilha existente é atualizada sozinha).
+    colunas: ['id', 'nome', 'telefone', 'publico', 'dataInicio', 'pesoInicial', 'doseInicial',
+              'pesoMeta', 'altura', 'observacoes', 'ativo', 'criadoEm', 'atualizadoEm',
+              'cinturaInicial', 'abdomenInicial', 'quadrilInicial', 'bracoInicial', 'coxaInicial'],
+  },
+  registros: {
+    nome: 'Registros',
+    colunas: ['id', 'pacienteId', 'data', 'peso', 'doseMg', 'observacao', 'criadoEm',
+              'cintura', 'abdomen', 'quadril', 'braco', 'coxa'],
+  },
+  usuarios: {
+    nome: 'Usuarios',
+    colunas: ['id', 'usuario', 'nome', 'perfil', 'ativo', 'salt', 'hash', 'trocarSenha', 'criadoEm'],
+  },
+};
+
+const COLUNAS_NUMERICAS = ['pesoInicial', 'doseInicial', 'pesoMeta', 'altura', 'peso', 'doseMg',
+  'cinturaInicial', 'abdomenInicial', 'quadrilInicial', 'bracoInicial', 'coxaInicial',
+  'cintura', 'abdomen', 'quadril', 'braco', 'coxa'];
+const SESSAO_SEGUNDOS = 6 * 60 * 60;   // 6 horas (máximo do CacheService)
+const MAX_TENTATIVAS = 5;
+const BLOQUEIO_SEGUNDOS = 15 * 60;
+const ITERACOES_HASH = 300;
+const SENHA_MIN = 8;
+
+// ==========================================================
+// Funções para executar manualmente no editor
+// ==========================================================
+
+/** Execute uma vez: cria as abas e o administrador inicial. */
+function configurar() {
+  Object.keys(ABAS).forEach(function (k) { obterAba_(k); });
+  if (ler_('usuarios').length) {
+    Logger.log('As abas já existem e há usuários cadastrados. Nada a fazer.');
+    return;
+  }
+  const senha = gerarSenha_();
+  gravar_('usuarios', novoUsuario_({ usuario: 'admin', nome: 'Administrador', perfil: 'admin', senha: senha, trocarSenha: true }));
+  Logger.log('Usuário: admin   |   Senha provisória: ' + senha);
+  Logger.log('Guarde essa senha: no primeiro acesso o sistema vai pedir para trocá-la.');
+}
+
+/** Recuperação: gera nova senha provisória para o usuário "admin" (recria se não existir). */
+function redefinirSenhaAdmin() {
+  obterAba_('usuarios');
+  const senha = gerarSenha_();
+  const admin = ler_('usuarios').filter(function (u) { return u.usuario === 'admin'; })[0];
+  if (admin) {
+    const salt = gerarSalt_();
+    admin.salt = salt;
+    admin.hash = hash_(senha, salt);
+    admin.ativo = 'true';
+    admin.perfil = 'admin';
+    admin.trocarSenha = 'true';
+    gravar_('usuarios', admin);
+  } else {
+    gravar_('usuarios', novoUsuario_({ usuario: 'admin', nome: 'Administrador', perfil: 'admin', senha: senha, trocarSenha: true }));
+  }
+  CacheService.getScriptCache().remove('tent_admin');
+  Logger.log('Usuário: admin   |   Nova senha provisória: ' + senha);
+}
+
+// ==========================================================
+// Entrada HTTP
+// ==========================================================
+function doGet() {
+  return resposta_({ ok: true, data: 'API do Controle de Peso ativa.' });
+}
+
+function doPost(e) {
+  try {
+    const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const p = req.payload || {};
+
+    if (req.action === 'ping') {
+      return resposta_({ ok: true, data: { temUsuarios: ler_('usuarios').length > 0 } });
+    }
+    if (req.action === 'login') {
+      return resposta_({ ok: true, data: login_(p.usuario, p.senha) });
+    }
+
+    // Demais ações exigem sessão válida
+    const ses = validarSessao_(req.sessao);
+    if (!ses) return resposta_({ ok: false, code: 'AUTH', error: 'Sessão expirada. Entre novamente.' });
+
+    if (req.action === 'logout') {
+      CacheService.getScriptCache().remove('ses_' + req.sessao);
+      return resposta_({ ok: true });
+    }
+
+    const lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      switch (req.action) {
+        // ----- dados -----
+        case 'list':
+          return resposta_({ ok: true, data: { pacientes: ler_('pacientes'), registros: ler_('registros') } });
+        case 'upsertPaciente':
+          exigirId_(p); gravar_('pacientes', p);
+          return resposta_({ ok: true, data: p.id });
+        case 'deletePaciente':
+          exigirId_(p);
+          apagarOnde_('pacientes', function (o) { return String(o.id) === String(p.id); });
+          apagarOnde_('registros', function (o) { return String(o.pacienteId) === String(p.id); });
+          return resposta_({ ok: true });
+        case 'upsertRegistro':
+          exigirId_(p); gravar_('registros', p);
+          return resposta_({ ok: true, data: p.id });
+        case 'deleteRegistro':
+          exigirId_(p);
+          apagarOnde_('registros', function (o) { return String(o.id) === String(p.id); });
+          return resposta_({ ok: true });
+        case 'replaceAll':
+          exigirAdmin_(ses);
+          substituir_('pacientes', p.pacientes || []);
+          substituir_('registros', p.registros || []);
+          return resposta_({ ok: true });
+
+        // ----- conta -----
+        case 'trocarSenha':
+          trocarSenha_(ses, p.atual, p.nova);
+          return resposta_({ ok: true });
+
+        // ----- usuários (admin) -----
+        case 'listUsuarios':
+          exigirAdmin_(ses);
+          return resposta_({ ok: true, data: ler_('usuarios').map(publico_) });
+        case 'salvarUsuario':
+          exigirAdmin_(ses);
+          return resposta_({ ok: true, data: salvarUsuario_(ses, p) });
+        case 'excluirUsuario':
+          exigirAdmin_(ses);
+          if (String(p.id) === String(ses.id)) throw new Error('Você não pode excluir o próprio usuário.');
+          apagarOnde_('usuarios', function (o) { return String(o.id) === String(p.id); });
+          return resposta_({ ok: true });
+
+        default:
+          return resposta_({ ok: false, error: 'Ação desconhecida: ' + req.action });
+      }
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return resposta_({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}
+
+// ==========================================================
+// Autenticação
+// ==========================================================
+function login_(usuario, senha) {
+  usuario = String(usuario || '').trim().toLowerCase();
+  senha = String(senha || '');
+  if (!usuario || !senha) throw new Error('Informe usuário e senha.');
+
+  const cache = CacheService.getScriptCache();
+  const chaveTent = 'tent_' + usuario;
+  const tentativas = Number(cache.get(chaveTent) || 0);
+  if (tentativas >= MAX_TENTATIVAS) throw new Error('Muitas tentativas incorretas. Aguarde 15 minutos.');
+
+  const u = ler_('usuarios').filter(function (x) { return x.usuario === usuario; })[0];
+  const valido = u && String(u.ativo) === 'true' && hash_(senha, u.salt) === u.hash;
+  if (!valido) {
+    cache.put(chaveTent, String(tentativas + 1), BLOQUEIO_SEGUNDOS);
+    Utilities.sleep(600); // desacelera tentativas automáticas
+    throw new Error('Usuário ou senha incorretos.');
+  }
+  cache.remove(chaveTent);
+
+  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  cache.put('ses_' + token, JSON.stringify({ id: u.id }), SESSAO_SEGUNDOS);
+  return { sessao: token, usuario: publico_(u) };
+}
+
+/** Retorna o usuário da sessão (e renova o prazo), ou null. */
+function validarSessao_(token) {
+  if (!token) return null;
+  const cache = CacheService.getScriptCache();
+  const bruto = cache.get('ses_' + token);
+  if (!bruto) return null;
+  const id = JSON.parse(bruto).id;
+  const u = ler_('usuarios').filter(function (x) { return String(x.id) === String(id); })[0];
+  if (!u || String(u.ativo) !== 'true') {
+    cache.remove('ses_' + token);
+    return null;
+  }
+  cache.put('ses_' + token, bruto, SESSAO_SEGUNDOS); // expiração deslizante
+  return u;
+}
+
+function trocarSenha_(ses, atual, nova) {
+  if (hash_(String(atual || ''), ses.salt) !== ses.hash) throw new Error('Senha atual incorreta.');
+  validarSenha_(nova);
+  if (atual === nova) throw new Error('A nova senha deve ser diferente da atual.');
+  const salt = gerarSalt_();
+  ses.salt = salt;
+  ses.hash = hash_(nova, salt);
+  ses.trocarSenha = 'false';
+  gravar_('usuarios', ses);
+}
+
+function salvarUsuario_(ses, p) {
+  const todos = ler_('usuarios');
+  if (p.id) {
+    const u = todos.filter(function (x) { return String(x.id) === String(p.id); })[0];
+    if (!u) throw new Error('Usuário não encontrado.');
+    u.nome = String(p.nome || u.nome).trim();
+    const proprio = String(u.id) === String(ses.id);
+    // Impede que o admin tire o próprio acesso
+    u.perfil = proprio ? 'admin' : (p.perfil === 'admin' ? 'admin' : 'equipe');
+    u.ativo = proprio ? 'true' : String(p.ativo !== false && p.ativo !== 'false');
+    if (p.senha) {
+      validarSenha_(p.senha);
+      u.salt = gerarSalt_();
+      u.hash = hash_(p.senha, u.salt);
+      u.trocarSenha = proprio ? 'false' : 'true';
+    }
+    gravar_('usuarios', u);
+    return publico_(u);
+  }
+  const login = String(p.usuario || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,30}$/.test(login)) throw new Error('Usuário deve ter 3 a 30 caracteres: letras minúsculas, números, ponto, hífen ou sublinhado.');
+  if (todos.some(function (x) { return x.usuario === login; })) throw new Error('Já existe um usuário "' + login + '".');
+  validarSenha_(p.senha);
+  const novo = novoUsuario_({ usuario: login, nome: p.nome || login, perfil: p.perfil, senha: p.senha, trocarSenha: true });
+  gravar_('usuarios', novo);
+  return publico_(novo);
+}
+
+function novoUsuario_(d) {
+  const salt = gerarSalt_();
+  return {
+    id: Utilities.getUuid(),
+    usuario: d.usuario,
+    nome: String(d.nome || d.usuario).trim(),
+    perfil: d.perfil === 'admin' ? 'admin' : 'equipe',
+    ativo: 'true',
+    salt: salt,
+    hash: hash_(d.senha, salt),
+    trocarSenha: String(!!d.trocarSenha),
+    criadoEm: new Date().toISOString(),
+  };
+}
+
+function publico_(u) {
+  return {
+    id: u.id, usuario: u.usuario, nome: u.nome, perfil: u.perfil,
+    ativo: String(u.ativo) === 'true', trocarSenha: String(u.trocarSenha) === 'true', criadoEm: u.criadoEm,
+  };
+}
+
+function exigirAdmin_(ses) {
+  if (ses.perfil !== 'admin') throw new Error('Apenas administradores podem fazer isso.');
+}
+
+function validarSenha_(s) {
+  s = String(s || '');
+  if (s.length < SENHA_MIN) throw new Error('A senha deve ter pelo menos ' + SENHA_MIN + ' caracteres.');
+  if (!/[a-zA-Z]/.test(s) || !/[0-9]/.test(s)) throw new Error('A senha deve ter letras e números.');
+}
+
+function hash_(senha, salt) {
+  let h = salt + '|' + senha;
+  for (let i = 0; i < ITERACOES_HASH; i++) {
+    h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h, Utilities.Charset.UTF_8));
+  }
+  return h;
+}
+
+function gerarSalt_() {
+  return Utilities.getUuid().replace(/-/g, '');
+}
+
+function gerarSenha_() {
+  const letras = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
+  const nums = '23456789';
+  let s = '';
+  for (let i = 0; i < 8; i++) s += letras.charAt(Math.floor(Math.random() * letras.length));
+  for (let j = 0; j < 3; j++) s += nums.charAt(Math.floor(Math.random() * nums.length));
+  return s;
+}
+
+// ==========================================================
+// Planilha
+// ==========================================================
+function resposta_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function exigirId_(p) {
+  if (!p || !p.id) throw new Error('Registro sem id.');
+}
+
+function obterAba_(chave) {
+  const def = ABAS[chave];
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let aba = ss.getSheetByName(def.nome);
+  if (!aba) {
+    aba = ss.insertSheet(def.nome);
+    aba.getRange(1, 1, 1, def.colunas.length).setValues([def.colunas]).setFontWeight('bold');
+    aba.setFrozenRows(1);
+    // Texto puro: evita que o Sheets converta datas/telefones automaticamente.
+    aba.getRange(1, 1, aba.getMaxRows(), def.colunas.length).setNumberFormat('@');
+  } else if (aba.getLastColumn() < def.colunas.length) {
+    // Atualização: acrescenta colunas novas (ex.: medidas corporais) sem mexer nos dados.
+    const inicio = aba.getLastColumn() + 1;
+    const novas = def.colunas.slice(inicio - 1);
+    if (aba.getMaxColumns() < def.colunas.length) aba.insertColumnsAfter(aba.getMaxColumns(), def.colunas.length - aba.getMaxColumns());
+    aba.getRange(1, inicio, 1, novas.length).setValues([novas]).setFontWeight('bold');
+    aba.getRange(1, inicio, aba.getMaxRows(), novas.length).setNumberFormat('@');
+  }
+  return aba;
+}
+
+function valorParaJson_(col, v) {
+  if (v instanceof Date) return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  if (v === '' || v === null) return COLUNAS_NUMERICAS.indexOf(col) >= 0 ? null : '';
+  if (COLUNAS_NUMERICAS.indexOf(col) >= 0) {
+    const n = Number(String(v).replace(',', '.'));
+    return isNaN(n) ? null : n;
+  }
+  return String(v);
+}
+
+function ler_(chave) {
+  const def = ABAS[chave];
+  const aba = obterAba_(chave);
+  const ultima = aba.getLastRow();
+  if (ultima < 2) return [];
+  const valores = aba.getRange(2, 1, ultima - 1, def.colunas.length).getValues();
+  return valores
+    .filter(function (l) { return l[0] !== ''; })
+    .map(function (l) {
+      const o = {};
+      def.colunas.forEach(function (c, i) { o[c] = valorParaJson_(c, l[i]); });
+      return o;
+    });
+}
+
+function linha_(def, obj) {
+  return def.colunas.map(function (c) {
+    const v = obj[c];
+    return v === null || v === undefined ? '' : String(v);
+  });
+}
+
+function gravar_(chave, obj) {
+  const def = ABAS[chave];
+  const aba = obterAba_(chave);
+  const ultima = aba.getLastRow();
+  const linha = linha_(def, obj);
+  if (ultima >= 2) {
+    const ids = aba.getRange(2, 1, ultima - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (String(ids[i][0]) === String(obj.id)) {
+        aba.getRange(i + 2, 1, 1, linha.length).setValues([linha]);
+        return;
+      }
+    }
+  }
+  aba.getRange(ultima + 1, 1, 1, linha.length).setNumberFormat('@').setValues([linha]);
+}
+
+function apagarOnde_(chave, condicao) {
+  const def = ABAS[chave];
+  const aba = obterAba_(chave);
+  const ultima = aba.getLastRow();
+  if (ultima < 2) return;
+  const valores = aba.getRange(2, 1, ultima - 1, def.colunas.length).getValues();
+  for (let i = valores.length - 1; i >= 0; i--) {
+    const o = {};
+    def.colunas.forEach(function (c, j) { o[c] = valores[i][j]; });
+    if (condicao(o)) aba.deleteRow(i + 2);
+  }
+}
+
+function substituir_(chave, lista) {
+  const def = ABAS[chave];
+  const aba = obterAba_(chave);
+  const ultima = aba.getLastRow();
+  if (ultima >= 2) aba.getRange(2, 1, ultima - 1, def.colunas.length).clearContent();
+  if (!lista.length) return;
+  const linhas = lista.map(function (o) { return linha_(def, o); });
+  aba.getRange(2, 1, linhas.length, def.colunas.length).setNumberFormat('@').setValues(linhas);
+}

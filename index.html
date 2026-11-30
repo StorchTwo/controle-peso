@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>Controle Semanal de Peso — Tirzepatida</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body class="is-locked">
+  <!-- Tela de login -->
+  <div class="auth" id="auth">
+    <div class="auth__card">
+      <div class="brand auth__brand">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 18 9 12l4 3 7-9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <div><b>Controle de Peso</b><small>Acompanhamento Tirzepatida</small></div>
+      </div>
+
+      <div id="authPainel">
+        <h1 id="authTitle">Entrar</h1>
+        <p class="muted" id="authSub"></p>
+        <form id="authForm" class="stack" novalidate></form>
+      </div>
+
+      <form id="authCfg" class="stack" hidden novalidate>
+        <h1>Conexão</h1>
+        <p class="muted">Escolha onde os dados ficam salvos.</p>
+        <div class="seg" role="group" aria-label="Modo de armazenamento">
+          <button type="button" data-auth-modo="sheets">Planilha Google</button>
+          <button type="button" data-auth-modo="local">Neste navegador</button>
+        </div>
+        <label class="f" id="authCfgUrl"><span>URL do App da Web (termina em /exec)</span>
+          <input name="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" /></label>
+        <p class="hint" id="authCfgLocal" hidden>Os dados ficam só neste navegador, protegidos por uma senha local. Ideal para testar.</p>
+        <div class="row-btns">
+          <button type="button" class="btn btn--ghost" id="authCfgVoltar">Voltar</button>
+          <button type="submit" class="btn btn--primary">Salvar</button>
+        </div>
+      </form>
+
+      <p class="auth__msg" id="authMsg" role="alert"></p>
+      <p class="auth__foot"><span id="authModo"></span> · <button type="button" class="link" id="authCfgBtn">alterar conexão</button></p>
+    </div>
+  </div>
+
+  <div class="layout">
+    <!-- Barra lateral (desktop) / barra inferior (celular) -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 18 9 12l4 3 7-9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <div>
+          <b>Controle de Peso</b>
+          <small>Acompanhamento Tirzepatida</small>
+        </div>
+      </div>
+
+      <nav class="menu" aria-label="Navegação principal">
+        <a href="#/painel" data-route="painel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+          <span>Painel</span>
+        </a>
+        <a href="#/pacientes" data-route="pacientes">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7"/><path d="M16 4a4 4 0 0 1 0 8M22 21c0-3-2-6-5-6.8"/></svg>
+          <span>Pacientes</span>
+        </a>
+        <button type="button" class="menu__add" data-action="novo-paciente" aria-label="Novo paciente">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Novo</span>
+        </button>
+        <a href="#/registrar" data-route="registrar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>
+          <span>Pesagem</span>
+        </a>
+        <a href="#/config" data-route="config">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+          <span>Ajustes</span>
+        </a>
+      </nav>
+
+      <div class="side-foot">
+        <div class="sync" id="syncStatus" title="Onde os dados estão sendo salvos">
+          <span class="sync__dot"></span><span class="sync__text">Neste navegador</span>
+        </div>
+        <div class="me">
+          <span class="avatar" id="meAvatar">?</span>
+          <div class="me__info"><b id="meNome"></b><small id="mePerfil"></small></div>
+          <button type="button" class="icon-btn" data-action="sair" aria-label="Sair" title="Sair">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Conteúdo -->
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <p class="topbar__eyebrow" id="pageEyebrow"></p>
+          <h1 id="pageTitle">Painel</h1>
+        </div>
+        <div class="topbar__actions" id="pageActions"></div>
+      </header>
+      <div id="view" class="view" tabindex="-1"></div>
+    </main>
+  </div>
+
+  <!-- Modal: paciente -->
+  <dialog class="modal" id="dlgPaciente" aria-labelledby="dlgPacienteTitle">
+    <form method="dialog" class="modal__box" id="formPaciente" novalidate>
+      <header class="modal__head">
+        <h2 id="dlgPacienteTitle">Novo paciente</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+      </header>
+      <div class="tabs" role="tablist" aria-label="Seções do cadastro">
+        <button type="button" role="tab" data-tab="dados" aria-selected="true">Dados e peso</button>
+        <button type="button" role="tab" data-tab="medidas" aria-selected="false">Medidas iniciais</button>
+      </div>
+      <div class="modal__body">
+      <div class="grid-form" data-panel="dados" role="tabpanel">
+        <input type="hidden" name="id" />
+        <label class="f f--full"><span>Nome completo *</span><input name="nome" required autocomplete="off" /></label>
+        <label class="f"><span>Telefone / WhatsApp</span><input name="telefone" inputmode="tel" placeholder="(00) 00000-0000" /></label>
+        <label class="f"><span>Público / grupo</span><input name="publico" list="listaPublicos" placeholder="Ex.: Particular, Clínica A" /></label>
+        <label class="f"><span>Data de início *</span>
+          <span class="date"><input name="dataInicio" data-date inputmode="numeric" placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off" required /><button type="button" class="icon-btn date__btn" aria-label="Abrir calendário" tabindex="-1">📅</button><input type="date" class="date__native" tabindex="-1" aria-hidden="true" /></span></label>
+        <label class="f"><span>Peso inicial (kg) *</span><input type="number" name="pesoInicial" step="0.1" min="20" max="400" required inputmode="decimal" /></label>
+        <label class="f"><span>Dose inicial (mg)</span><input type="number" name="doseInicial" step="0.5" min="0" max="30" list="listaDoses" inputmode="decimal" /></label>
+        <label class="f"><span>Peso meta (kg)</span><input type="number" name="pesoMeta" step="0.1" min="20" max="400" inputmode="decimal" /></label>
+        <label class="f"><span>Altura (cm)</span><input type="number" name="altura" step="1" min="100" max="250" inputmode="numeric" placeholder="Para calcular o IMC" /></label>
+        <label class="f"><span>Situação</span>
+          <select name="ativo"><option value="true">Ativo</option><option value="false">Inativo / encerrado</option></select>
+        </label>
+        <label class="f f--full"><span>Observações</span><textarea name="observacoes" rows="3"></textarea></label>
+      </div>
+      <div class="grid-form" data-panel="medidas" role="tabpanel" hidden>
+        <p class="hint f--full">Medidas no início do tratamento, em centímetros. Servem de base para calcular quanto o paciente perdeu. Todas são opcionais.</p>
+        <label class="f"><span>Cintura (cm)</span><input type="number" name="cinturaInicial" step="0.1" min="30" max="250" inputmode="decimal" /></label>
+        <label class="f"><span>Abdômen (cm)</span><input type="number" name="abdomenInicial" step="0.1" min="30" max="250" inputmode="decimal" /></label>
+        <label class="f"><span>Quadril (cm)</span><input type="number" name="quadrilInicial" step="0.1" min="30" max="250" inputmode="decimal" /></label>
+        <label class="f"><span>Braço (cm)</span><input type="number" name="bracoInicial" step="0.1" min="10" max="100" inputmode="decimal" /></label>
+        <label class="f"><span>Coxa (cm)</span><input type="number" name="coxaInicial" step="0.1" min="20" max="150" inputmode="decimal" /></label>
+      </div>
+      </div>
+      <footer class="modal__foot">
+        <button type="button" class="btn btn--ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn--primary">Salvar paciente</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Modal: pesagem -->
+  <dialog class="modal" id="dlgRegistro" aria-labelledby="dlgRegistroTitle">
+    <form method="dialog" class="modal__box" id="formRegistro" novalidate>
+      <header class="modal__head">
+        <h2 id="dlgRegistroTitle">Registrar pesagem</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+      </header>
+      <div class="modal__body">
+        <div class="grid-form" style="margin-bottom:14px">
+          <input type="hidden" name="id" />
+          <label class="f f--full"><span>Paciente *</span><select name="pacienteId" required></select></label>
+          <label class="f f--full"><span>Data *</span>
+            <span class="date"><input name="data" data-date inputmode="numeric" placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off" required /><button type="button" class="icon-btn date__btn" aria-label="Abrir calendário" tabindex="-1">📅</button><input type="date" class="date__native" tabindex="-1" aria-hidden="true" /></span></label>
+        </div>
+        <div class="tabs tabs--inline" role="tablist" aria-label="Seções da pesagem">
+          <button type="button" role="tab" data-tab="dados" aria-selected="true">Peso e dose</button>
+          <button type="button" role="tab" data-tab="medidas" aria-selected="false">Medidas corporais</button>
+        </div>
+        <div class="grid-form" data-panel="dados" role="tabpanel">
+          <label class="f"><span>Peso (kg) *</span><input type="number" name="peso" step="0.1" min="20" max="400" inputmode="decimal" placeholder="Opcional se só medidas" /></label>
+          <label class="f"><span>Dose aplicada (mg)</span><input type="number" name="doseMg" step="0.5" min="0" max="30" list="listaDoses" inputmode="decimal" /></label>
+          <div class="f f--full dose-chips" id="doseChips" aria-label="Doses comuns"></div>
+          <label class="f f--full"><span>Observação</span><textarea name="observacao" rows="2" placeholder="Efeitos, adesão, intercorrências…"></textarea></label>
+        </div>
+        <div class="grid-form" data-panel="medidas" role="tabpanel" hidden>
+          <p class="hint f--full" id="medidasHint">Medidas em centímetros. Preencha as que foram tiradas nesta data.</p>
+          <label class="f"><span>Cintura (cm)</span><input type="number" name="cintura" step="0.1" min="30" max="250" inputmode="decimal" /></label>
+          <label class="f"><span>Abdômen (cm)</span><input type="number" name="abdomen" step="0.1" min="30" max="250" inputmode="decimal" /></label>
+          <label class="f"><span>Quadril (cm)</span><input type="number" name="quadril" step="0.1" min="30" max="250" inputmode="decimal" /></label>
+          <label class="f"><span>Braço (cm)</span><input type="number" name="braco" step="0.1" min="10" max="100" inputmode="decimal" /></label>
+          <label class="f"><span>Coxa (cm)</span><input type="number" name="coxa" step="0.1" min="20" max="150" inputmode="decimal" /></label>
+        </div>
+        <p class="hint" id="registroHint" style="margin-top:14px"></p>
+      </div>
+      <footer class="modal__foot">
+        <button type="button" class="btn btn--ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn--primary">Salvar pesagem</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Modal: confirmação -->
+  <dialog class="modal modal--sm" id="dlgConfirm">
+    <form method="dialog" class="modal__box">
+      <div class="modal__body">
+        <h2 id="confirmTitle">Tem certeza?</h2>
+        <p id="confirmText" class="muted"></p>
+      </div>
+      <footer class="modal__foot">
+        <button value="cancel" class="btn btn--ghost">Cancelar</button>
+        <button value="ok" class="btn btn--danger" id="confirmOk">Excluir</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Modal: trocar senha -->
+  <dialog class="modal modal--sm" id="dlgSenha" aria-labelledby="dlgSenhaTitle">
+    <form method="dialog" class="modal__box" id="formSenha" novalidate>
+      <header class="modal__head">
+        <h2 id="dlgSenhaTitle">Trocar senha</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar" id="senhaFechar">✕</button>
+      </header>
+      <div class="modal__body stack">
+        <p class="note note--warn" id="senhaAviso" hidden>Por segurança, crie uma nova senha antes de continuar.</p>
+        <label class="f"><span>Senha atual</span><input type="password" name="atual" autocomplete="current-password" required /></label>
+        <label class="f"><span>Nova senha</span><input type="password" name="nova" autocomplete="new-password" required minlength="8" /></label>
+        <label class="f"><span>Confirmar nova senha</span><input type="password" name="confirma" autocomplete="new-password" required /></label>
+        <p class="hint">Mínimo de 8 caracteres, com letras e números.</p>
+        <p class="hint hint--error" id="senhaMsg" role="alert"></p>
+      </div>
+      <footer class="modal__foot">
+        <button type="button" class="btn btn--ghost" data-close id="senhaCancelar">Cancelar</button>
+        <button type="submit" class="btn btn--primary">Salvar nova senha</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Modal: usuário (admin) -->
+  <dialog class="modal modal--sm" id="dlgUsuario" aria-labelledby="dlgUsuarioTitle">
+    <form method="dialog" class="modal__box" id="formUsuario" novalidate>
+      <header class="modal__head">
+        <h2 id="dlgUsuarioTitle">Novo usuário</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+      </header>
+      <div class="modal__body stack">
+        <input type="hidden" name="id" />
+        <label class="f"><span>Nome</span><input name="nome" required autocomplete="off" /></label>
+        <label class="f"><span>Usuário (login)</span><input name="usuario" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ex.: maria.silva" /></label>
+        <label class="f"><span>Perfil</span>
+          <select name="perfil">
+            <option value="equipe">Equipe — pacientes e pesagens</option>
+            <option value="admin">Administrador — também gerencia usuários</option>
+          </select>
+        </label>
+        <label class="f"><span>Situação</span>
+          <select name="ativo"><option value="true">Ativo</option><option value="false">Bloqueado</option></select>
+        </label>
+        <label class="f"><span id="usuarioSenhaLabel">Senha provisória</span><input type="password" name="senha" autocomplete="new-password" /></label>
+        <p class="hint">A pessoa será obrigada a trocar a senha no primeiro acesso.</p>
+      </div>
+      <footer class="modal__foot">
+        <button type="button" class="btn btn--ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn--primary">Salvar usuário</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <datalist id="listaDoses">
+    <option value="2.5"></option><option value="5"></option><option value="7.5"></option>
+    <option value="10"></option><option value="12.5"></option><option value="15"></option>
+  </datalist>
+  <datalist id="listaPublicos"></datalist>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="loading" id="loading" hidden><span class="spinner"></span></div>
+
+  <script src="js/store.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

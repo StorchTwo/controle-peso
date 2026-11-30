@@ -1,0 +1,88 @@
+# Controle Semanal de Peso — Tirzepatida
+
+Sistema web para acompanhar pacientes em tratamento com tirzepatida. Ele registra pessoa, público, data de início, peso inicial, peso atual, dose (mg), pesagens semanais e peso perdido.
+
+Funciona no computador e no celular. É feito em HTML, CSS e JavaScript, e os dados ficam numa **Planilha Google da sua conta Gmail**.
+
+## Estrutura
+
+```
+controle-peso/
+├── index.html            ← abre o sistema
+├── css/style.css
+├── js/store.js           ← onde os dados são salvos (navegador ou planilha)
+├── js/app.js             ← telas e regras
+└── apps-script/Codigo.gs ← código que vai dentro da Planilha Google
+```
+
+## 1. Abrir no VS Code
+
+1. Instale a extensão **Live Server** no VS Code.
+2. Clique com o botão direito em `controle-peso/index.html` e escolha **Open with Live Server**.
+3. O sistema abre no navegador. Até você conectar a planilha, os dados ficam salvos **só neste navegador**.
+
+Para testar no celular, ligue-o na mesma rede Wi-Fi e acesse `http://IP-DO-COMPUTADOR:5500/controle-peso/`.
+
+## 2. Conectar a Planilha Google
+
+1. Entre em [sheets.google.com](https://sheets.google.com) com seu Gmail e crie uma planilha em branco. Ex.: "Controle de Peso".
+2. Abra o menu **Extensões → Apps Script**.
+3. Apague o código que estiver lá, cole todo o conteúdo de `apps-script/Codigo.gs` e salve (ícone 💾).
+4. No seletor de funções, escolha **configurar** e clique em **▶ Executar**.
+   - O Google vai pedir autorização. Clique em *Revisar permissões*, escolha sua conta, depois *Avançado → Acessar projeto (não seguro)* e *Permitir*. O aviso aparece porque o script é seu e não passou por verificação do Google.
+   - Abra o **Registro de execução** e anote o **usuário `admin` e a senha provisória** que aparecem lá.
+5. Clique em **Implantar → Nova implantação**.
+   - Tipo: **App da Web**
+   - Executar como: **Eu**
+   - Quem pode acessar: **Qualquer pessoa**
+   - Clique em **Implantar** e copie a **URL do app da Web** (termina em `/exec`).
+6. No sistema, na tela de login, clique em **alterar conexão → Planilha Google**, cole a URL e salve.
+7. Entre com `admin` e a senha provisória. O sistema vai pedir que você **crie uma senha nova**.
+   - Se já houver dados do modo local neste navegador e a planilha estiver vazia, o sistema pergunta se você quer enviá-los para a planilha.
+
+Pronto. Agora qualquer computador ou celular com a URL acessa os mesmos dados, depois de entrar com usuário e senha.
+
+> **Mudou o `Codigo.gs`?** Vá em *Implantar → Gerenciar implantações → ✏️ → Versão: Nova versão → Implantar*. Só salvar não atualiza o app publicado.
+
+## Login e usuários
+
+- **Cadastro da equipe:** em **Ajustes → Usuários**, o administrador cria um usuário para cada pessoa da equipe, com uma senha provisória. No primeiro acesso, a pessoa é obrigada a trocar essa senha.
+- **Perfis:**
+  - **Equipe:** cadastra pacientes e registra pesagens.
+  - **Administrador:** faz tudo o que a equipe faz e também gerencia usuários e restaura backups na planilha.
+- **Bloquear alguém:** edite o usuário e marque **Bloqueado**. O acesso é cortado na hora, inclusive em sessões que já estavam abertas.
+- **Regras de senha:** mínimo de 8 caracteres, com letras e números. Depois de 5 senhas erradas, o usuário fica bloqueado por 15 minutos.
+- **Sessão:** dura até 6 horas e o sistema também sai sozinho após 30 minutos sem uso. Ao fechar a aba, é preciso entrar de novo.
+- **Esqueceu a senha do admin?** No Apps Script, execute a função `redefinirSenhaAdmin`. Ela gera uma nova senha provisória no Registro de execução.
+- **Modo "Neste navegador":** sem planilha, o sistema pede uma senha local, que só trava a tela daquele navegador. Se você esquecer essa senha, é preciso apagar os dados locais. Por isso, faça backups.
+
+### Segurança
+
+- A opção "Qualquer pessoa" significa que a URL responde a qualquer um, **mas os dados só saem depois de um login válido**.
+- As senhas ficam guardadas na aba `Usuarios` apenas como hash com salt, nunca em texto. A planilha continua privada na sua conta Google: não a compartilhe por link.
+- No modo Planilha, **nenhum dado de paciente fica salvo no aparelho**. Ele só fica na memória enquanto a aba está aberta.
+- Peso e medicação são **dados de saúde (LGPD)**. Cada pessoa deve ter o próprio usuário, e ninguém deve compartilhar senha.
+
+## 3. Publicar online (opcional)
+
+Para acessar de fora da sua rede, publique a pasta `controle-peso` gratuitamente no **GitHub Pages**, no **Netlify** ou no **Vercel**. Os dados continuam na sua planilha, e o site só mostra a interface.
+
+## Funcionalidades
+
+- **Painel:** pacientes ativos, total de kg perdidos, perda média (%), pendentes da semana, maiores perdas, últimas pesagens e resumo por público.
+- **Pacientes:** busca, filtro por público e situação, e ordenação. No celular, a tabela vira cartões.
+- **Ficha do paciente:** início, peso inicial e atual, kg e % perdidos, dose atual, meta ou IMC, gráfico da evolução e histórico semanal com variação.
+- **Medidas corporais:** cintura, abdômen, quadril, braço e coxa, em cm.
+  - As medidas iniciais ficam no cadastro do paciente, na aba **Medidas iniciais**.
+  - A cada pesagem, use a aba **Medidas corporais**. Também dá para registrar só medidas numa data, sem peso.
+  - A ficha mostra inicial × atual × diferença e o gráfico da cintura. O painel mostra a média de cintura perdida.
+- **Datas:** sempre no formato brasileiro **dd/mm/aaaa**. Digite só os números, que as barras entram sozinhas, ou use o botão 📅.
+- **Pesagem da semana:** registra peso e dose de vários pacientes em sequência, para uma mesma data.
+- **Situação automática:** *Em dia* (até 7 dias desde a última pesagem), *Pendente* (8 a 14 dias) ou *Atrasado* (mais de 14 dias).
+- **Exportação:** resumo por paciente e todas as pesagens em CSV, que abre no Excel; backup e restauração em JSON.
+
+## Planilha
+
+Na planilha, a aba `Pacientes` tem uma linha por pessoa e a aba `Registros` tem uma linha por pesagem ou medição, ligada ao paciente pelo `pacienteId`. As datas ficam gravadas como `AAAA-MM-DD`, para ordenar corretamente, e o sistema mostra tudo em dd/mm/aaaa. Evite editar a coluna `id` direto na planilha.
+
+**Atualizou o `Codigo.gs` para a versão com medidas?** Cole o código novo e publique uma **nova versão** da implantação. As colunas novas (`cinturaInicial`, `cintura` etc.) são criadas sozinhas no fim das abas, sem apagar nada.
