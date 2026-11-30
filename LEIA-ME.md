@@ -48,8 +48,11 @@ Pronto. Agora qualquer computador ou celular com a URL acessa os mesmos dados, d
 
 - **Cadastro da equipe:** em **Ajustes → Usuários**, o administrador cria um usuário para cada pessoa da equipe, com uma senha provisória. No primeiro acesso, a pessoa é obrigada a trocar essa senha.
 - **Perfis:**
-  - **Equipe:** cadastra pacientes e registra pesagens.
-  - **Administrador:** faz tudo o que a equipe faz e também gerencia usuários e restaura backups na planilha.
+  - **Equipe:** vê e edita **somente os pacientes que ela cadastrou**, com as pesagens e medidas deles.
+  - **Administrador:** vê **todos** os pacientes, filtra por responsável, gerencia usuários e restaura backups na planilha.
+- **Transferir paciente:** o administrador abre o paciente, clica em **Editar → Responsável** e escolhe outro usuário.
+- **Regra no servidor:** o Apps Script só devolve a cada pessoa os pacientes dela. Mesmo alguém que mexa no navegador não enxerga dados de outro usuário.
+- **Conexão já gravada:** o endereço da planilha está embutido no sistema, então cada aparelho abre direto na tela de usuário e senha. Sozinho, ele não dá acesso a nada.
 - **Bloquear alguém:** edite o usuário e marque **Bloqueado**. O acesso é cortado na hora, inclusive em sessões que já estavam abertas.
 - **Regras de senha:** mínimo de 8 caracteres, com letras e números. Depois de 5 senhas erradas, o usuário fica bloqueado por 15 minutos.
 - **Sessão:** dura até 6 horas e o sistema também sai sozinho após 30 minutos sem uso. Ao fechar a aba, é preciso entrar de novo.
