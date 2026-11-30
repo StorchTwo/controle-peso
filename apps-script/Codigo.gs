@@ -51,6 +51,14 @@ const SENHA_MIN = 8;
 // Funções para executar manualmente no editor
 // ==========================================================
 
+/** Execute uma vez para autorizar o script na sua conta (cria as abas, não cria usuários). */
+function autorizar() {
+  Object.keys(ABAS).forEach(function (k) { obterAba_(k); });
+  PropertiesService.getScriptProperties().getKeys();
+  CacheService.getScriptCache().get('teste');
+  Logger.log('Autorizado! Pode fechar esta aba e voltar ao sistema.');
+}
+
 /** Execute uma vez: cria as abas e o administrador inicial. */
 function configurar() {
   Object.keys(ABAS).forEach(function (k) { obterAba_(k); });
@@ -101,6 +109,9 @@ function doPost(e) {
     }
     if (req.action === 'login') {
       return resposta_({ ok: true, data: login_(p.usuario, p.senha) });
+    }
+    if (req.action === 'setupInicial') {
+      return resposta_({ ok: true, data: setupInicial_() });
     }
 
     // Demais ações exigem sessão válida
@@ -172,6 +183,25 @@ function doPost(e) {
 // ==========================================================
 // Autenticação
 // ==========================================================
+
+/**
+ * Configuração inicial pela web (alternativa a executar `configurar` no editor).
+ * Só funciona enquanto NÃO existe nenhum usuário: cria as abas e o "admin"
+ * com senha provisória, que deve ser trocada no primeiro acesso.
+ */
+function setupInicial_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    Object.keys(ABAS).forEach(function (k) { obterAba_(k); });
+    if (ler_('usuarios').length) throw new Error('A configuração inicial já foi feita.');
+    const senha = gerarSenha_();
+    gravar_('usuarios', novoUsuario_({ usuario: 'admin', nome: 'Administrador', perfil: 'admin', senha: senha, trocarSenha: true }));
+    return { usuario: 'admin', senha: senha };
+  } finally {
+    lock.releaseLock();
+  }
+}
 function login_(usuario, senha) {
   usuario = String(usuario || '').trim().toLowerCase();
   senha = String(senha || '');
