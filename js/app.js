@@ -870,7 +870,10 @@
               <button class="btn btn--ghost" data-action="backup">Baixar backup (.json)</button>
               ${podeRestaurar ? `<label class="btn btn--ghost" style="cursor:pointer">Restaurar backup<input type="file" accept="application/json,.json" id="inpBackup" hidden /></label>` : ""}
             </div>
-            ${!Store.pacientes.length && podeRestaurar ? `<button class="btn btn--ghost" data-action="exemplo">Carregar dados de exemplo</button>` : ""}
+            ${nuvem && Store.dadosLocaisSalvos().pacientes.length ? `
+              <p class="note"><strong>Dados antigos neste aparelho:</strong> ${Store.dadosLocaisSalvos().pacientes.length} paciente(s) cadastrados antes da conexão com a planilha.</p>
+              <button class="btn btn--primary" data-action="importar-locais">Importar para a planilha</button>` : ""}
+            ${!Store.pacientes.length && podeRestaurar && !nuvem ? `<button class="btn btn--ghost" data-action="exemplo">Carregar dados de exemplo</button>` : ""}
             <p class="note note--warn"><strong>Privacidade:</strong> peso e medicação são dados de saúde (LGPD). Cada pessoa deve ter o próprio usuário, não compartilhe senhas e saia do sistema em computadores compartilhados. Arquivos exportados contêm dados sensíveis: guarde-os com cuidado.</p>
           </div>
         </div>
@@ -1214,6 +1217,7 @@
         location.hash = "#/painel";
         render();
         break;
+      case "importar-locais": await importarDadosLocais(false); break;
       case "csv-resumo": exportarResumo(); break;
       case "csv-pesagens": exportarPesagens(); break;
       case "backup":
@@ -1547,20 +1551,30 @@
     if (Store.modo !== "sheets") return;
     if (u.trocarSenha) { abrirSenha(true); return; }
 
-    // Migração: planilha vazia + dados antigos do modo local neste navegador
+    // Dados antigos do modo local neste navegador → oferecer importação para a planilha
+    if (Store.dadosLocaisSalvos().pacientes.length) await importarDadosLocais(true);
+  }
+
+  async function importarDadosLocais(automatico) {
     const locais = Store.dadosLocaisSalvos();
-    if (u.perfil === "admin" && !Store.pacientes.length && locais.pacientes.length) {
-      const enviar = await confirmar(
-        "Enviar dados para a planilha?",
-        `A planilha está vazia e este navegador tem ${locais.pacientes.length} pacientes e ${locais.registros.length} pesagens do modo local. Enviar para a planilha? (a cópia local será apagada do navegador)`,
-        "Enviar"
-      );
-      if (enviar) {
-        await executar(() => Store.substituirTudo(locais), "Dados enviados para a planilha");
-        Store.apagarDadosLocais();
-        render();
-      }
-    }
+    if (!locais.pacientes.length) { toast("Não há dados antigos salvos neste navegador."); return; }
+    const nomes = locais.pacientes.slice(0, 5).map((p) => p.nome).join(", ") + (locais.pacientes.length > 5 ? "…" : "");
+    const ok = await confirmar(
+      "Importar dados deste aparelho?",
+      `${automatico ? "Encontrei" : "Há"} ${locais.pacientes.length} paciente(s) (${nomes}) e ${locais.registros.length} registro(s) salvos neste navegador antes da conexão com a planilha. ` +
+        "Trazer para a planilha? Nada do que já está na planilha será apagado; os pacientes importados ficam sob sua responsabilidade.",
+      "Importar"
+    );
+    if (!ok) return;
+    let r;
+    try {
+      r = await executar(() => Store.importarLocais());
+    } catch { return; }
+    Store.apagarDadosLocais();
+    toast(r.pacientes || r.registros
+      ? `Importado: ${r.pacientes} paciente(s) e ${r.registros} registro(s).`
+      : "Esses dados já estavam na planilha. Nada novo para importar.");
+    render();
   }
 
   // ---------------------------------------------------------
