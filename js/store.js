@@ -62,6 +62,8 @@ const Store = (() => {
       peso: num(r.peso),
       doseMg: num(r.doseMg),
       observacao: String(r.observacao || ""),
+      efeitos: String(r.efeitos || ""),          // códigos separados por vírgula (ex.: "nausea,constipacao")
+      intensidade: String(r.intensidade || ""),  // leve | moderado | intenso
       criadoEm: r.criadoEm || agora(),
     };
   }
@@ -265,6 +267,11 @@ const Store = (() => {
     listarUsuarios() { return api("listUsuarios"); },
     salvarUsuario(u) { return api("salvarUsuario", u); },
     excluirUsuario(id) { return api("excluirUsuario", { id }); },
+
+    // --- histórico e backup (somente administrador, modo planilha) ---
+    listarHistorico() { return api("listHistorico"); },
+    statusBackup() { return api("statusBackup"); },
+    backupAgora() { return api("backupAgora"); },
 
     // ======== Dados ========
     async carregar() {
