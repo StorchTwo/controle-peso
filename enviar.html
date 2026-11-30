@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Enviar meu peso — Acompanhamento</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="icones/icone-192.png" />
+  <link rel="apple-touch-icon" href="icones/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css?v=9" />
+</head>
+<body class="envio-body">
+  <main class="envio">
+    <header class="envio__topo">
+      <span class="brand__mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 18 9 12l4 3 7-9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <div><b>Acompanhamento semanal</b><small>Envio do paciente</small></div>
+    </header>
+
+    <!-- Carregando -->
+    <section class="card envio__card" id="estadoCarregando">
+      <div class="envio__centro"><span class="spinner"></span><p class="muted">Verificando o seu link…</p></div>
+    </section>
+
+    <!-- Link inválido -->
+    <section class="card envio__card" id="estadoInvalido" hidden>
+      <div class="envio__centro">
+        <div class="empty__icon">🔒</div>
+        <h1>Link inválido ou vencido</h1>
+        <p class="muted">Peça um novo link à equipe que acompanha o seu tratamento.</p>
+      </div>
+    </section>
+
+    <!-- Formulário -->
+    <form class="card envio__card stack" id="formEnvio" hidden novalidate>
+      <div>
+        <h1 id="saudacao">Olá!</h1>
+        <p class="muted">Informe seu peso desta semana. Leva menos de 1 minuto.</p>
+      </div>
+
+      <label class="f"><span>Quando você se pesou?</span><select name="data" id="campoData"></select></label>
+
+      <label class="f"><span>Seu peso (kg)</span>
+        <input type="number" name="peso" step="0.1" min="20" max="400" inputmode="decimal" placeholder="Ex.: 82,4" class="envio__grande" required /></label>
+
+      <label class="f"><span>Dose aplicada nesta semana</span>
+        <select name="dose" id="campoDose">
+          <option value="">Prefiro não informar</option>
+          <option value="2.5">2,5 mg</option><option value="5">5 mg</option><option value="7.5">7,5 mg</option>
+          <option value="10">10 mg</option><option value="12.5">12,5 mg</option><option value="15">15 mg</option>
+          <option value="esquecida">Não apliquei / esqueci a dose</option>
+        </select></label>
+
+      <label class="f"><span>Cintura (cm) — opcional</span>
+        <input type="number" name="cintura" step="0.1" min="30" max="250" inputmode="decimal" placeholder="Se você mediu" /></label>
+
+      <fieldset class="f envio__efeitos">
+        <legend>Sentiu algum destes nesta semana? (opcional)</legend>
+        <div class="checks" id="envioEfeitos"></div>
+      </fieldset>
+
+      <label class="f" id="campoIntensidade" hidden><span>Quanto isso atrapalhou?</span>
+        <select name="intensidade">
+          <option value="leve">Pouco: consegui fazer tudo normalmente</option>
+          <option value="moderado">Médio: atrapalhou um pouco a rotina</option>
+          <option value="intenso">Muito: precisei parar atividades ou procurar ajuda</option>
+        </select></label>
+
+      <label class="f"><span>Quer contar algo para a equipe? (opcional)</span>
+        <textarea name="observacao" rows="2" maxlength="500" placeholder="Ex.: dormi mal, estou com mais fome…"></textarea></label>
+
+      <p class="hint hint--error" id="envioErro" role="alert"></p>
+      <button type="submit" class="btn btn--primary btn--block envio__botao">Enviar para a equipe</button>
+      <p class="hint">Este link é pessoal. Ele só permite enviar informações, não mostra seus dados.</p>
+    </form>
+
+    <!-- Enviado -->
+    <section class="card envio__card" id="estadoEnviado" hidden>
+      <div class="envio__centro">
+        <div class="empty__icon">✅</div>
+        <h1>Recebido, obrigado!</h1>
+        <p class="muted" id="msgEnviado">A equipe já pode ver o seu registro.</p>
+        <p class="hint">Se sentir algo intenso, não espere: entre em contato com a equipe ou procure atendimento.</p>
+        <button type="button" class="btn btn--ghost" id="enviarOutro">Enviar outra informação</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/store.js?v=9"></script>
+  <script src="js/enviar.js?v=9"></script>
+</body>
+</html>
