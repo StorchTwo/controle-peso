@@ -108,6 +108,11 @@ Para acessar de fora da sua rede, publique a pasta `controle-peso` gratuitamente
   - O link **só permite enviar**: não mostra nenhum dado.
   - Vale por 120 dias, aceita até 6 envios por dia e pode ser desativado ou trocado a qualquer momento.
   - O que o paciente envia aparece como *"enviado pelo paciente"* e no painel, em **Enviados pelos pacientes**.
+- **Estoque de medicação:** na ficha, **Registrar compra** guarda a data, a quantidade de **frascos-ampola** e os **mg de cada frasco** (padrão: 15 mg).
+  - O sistema soma as doses aplicadas registradas desde a primeira compra e mostra o **saldo em mg**, os frascos fechados e o frasco aberto, **quantas doses ainda restam** na dose atual e a **data prevista da última dose**.
+  - A tabela de **rendimento** mostra quantas doses cada frasco dá. Com 15 mg: 2,5 mg → 6 doses; 5 mg → 3; 7,5 mg → 2; 10 mg → 1 com sobra de 5 mg; 12,5 mg → 1 com sobra de 2,5 mg; 15 mg → 1.
+  - Quando resta 1 dose ou menos, o paciente aparece na *Atenção clínica*, e a ficha mostra o botão **Avisar sobre reposição** pelo WhatsApp.
+  - A conta considera a dose informada em cada registro. Perdas na aplicação ou no frasco não entram, então confira o saldo físico de vez em quando.
 - **App no celular:** o sistema pode ser instalado com ícone próprio e abre em tela cheia. No Android/Chrome, use **⋮ → Instalar app** ou **Adicionar à tela inicial**. No iPhone/Safari, use **Compartilhar → Adicionar à Tela de Início**.
 - **Datas:** sempre no formato brasileiro **dd/mm/aaaa**. Digite só os números, que as barras entram sozinhas, ou use o botão 📅.
 - **Pesagem da semana:** registra peso e dose de vários pacientes em sequência, para uma mesma data.
