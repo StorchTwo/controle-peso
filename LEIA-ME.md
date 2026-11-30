@@ -84,6 +84,15 @@ Para acessar de fora da sua rede, publique a pasta `controle-peso` gratuitamente
   - As medidas iniciais ficam no cadastro do paciente, na aba **Medidas iniciais**.
   - A cada pesagem, use a aba **Medidas corporais**. Também dá para registrar só medidas numa data, sem peso.
   - A ficha mostra inicial × atual × diferença e o gráfico da cintura. O painel mostra a média de cintura perdida.
+- **Efeitos colaterais e adesão:** na aba **Efeitos** do registro, marque o que o paciente relatou e a intensidade.
+  - Opções: náusea, vômito, intestino preso, diarreia, refluxo, dor abdominal, falta de apetite, cansaço, tontura, reação no local e dose esquecida.
+  - A ficha mostra a frequência de cada efeito e os relatos recentes.
+- **Lembrete por WhatsApp:** botão no painel e na ficha que abre o WhatsApp com a mensagem pronta. É preciso ter o telefone cadastrado.
+- **Aplicações desta semana:** o painel prevê a próxima aplicação de cada paciente (última aplicação + 7 dias) e destaca as atrasadas.
+- **Atenção clínica:** o painel lista pacientes com efeito intenso nos últimos 14 dias e pacientes há 4 semanas ou mais na mesma dose (abaixo de 15 mg). É só um lembrete para a equipe revisar com o médico.
+- **Relatório do paciente:** o botão **Relatório** na ficha abre uma página pronta para **imprimir ou salvar em PDF**, com dados, gráficos, medidas, registros e efeitos.
+- **Backup automático (admin):** toda segunda-feira, por volta das 3h, o sistema faz uma cópia da planilha na pasta *Controle de Peso - Backups* do seu Google Drive e mantém as 8 mais recentes. Para ativar, execute `instalarBackup` uma vez no Apps Script. Em **Ajustes**, você vê o último backup e pode fazer um na hora.
+- **Histórico de alterações (admin):** em **Ajustes**, mostra quem entrou, cadastrou, editou ou excluiu algo, e quando.
 - **Datas:** sempre no formato brasileiro **dd/mm/aaaa**. Digite só os números, que as barras entram sozinhas, ou use o botão 📅.
 - **Pesagem da semana:** registra peso e dose de vários pacientes em sequência, para uma mesma data.
 - **Situação automática:** *Em dia* (até 7 dias desde a última pesagem), *Pendente* (8 a 14 dias) ou *Atrasado* (mais de 14 dias).
