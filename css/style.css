@@ -370,6 +370,20 @@ a.barra:hover span { color: var(--accent); }
 .check--lgpd input { margin-top: 2px; }
 .check--lgpd span { font-size: 13.5px; color: var(--text); }
 
+/* Estoque de medicação */
+.estoque { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.estoque > div { background: var(--surface); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.estoque > div > span { font-size: 12.5px; color: var(--muted); }
+.estoque b { font-size: 20px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.estoque small { font-size: 12px; color: var(--muted); }
+.estoque__destaque { background: var(--accent-soft) !important; }
+.estoque__destaque b { font-size: 26px; color: var(--accent); }
+.estoque__destaque--alerta { background: var(--bad-bg) !important; }
+.estoque__destaque--alerta b { color: var(--bad); }
+.grid-2--igual { grid-template-columns: 1fr 1fr; }
+.subtitulo { font-size: 14px; margin-bottom: 8px; }
+tr.linha-atual td { background: var(--accent-soft); }
+
 /* Página de envio do paciente */
 .envio-body { min-height: 100vh; background:
   radial-gradient(60% 40% at 10% 0%, var(--accent-soft), transparent 70%), var(--bg); }
