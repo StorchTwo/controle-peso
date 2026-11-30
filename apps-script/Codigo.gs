@@ -31,7 +31,12 @@ const ABAS = {
   registros: {
     nome: 'Registros',
     colunas: ['id', 'pacienteId', 'data', 'peso', 'doseMg', 'observacao', 'criadoEm',
-              'cintura', 'abdomen', 'quadril', 'braco', 'coxa'],
+              'cintura', 'abdomen', 'quadril', 'braco', 'coxa',
+              'efeitos', 'intensidade'],
+  },
+  historico: {
+    nome: 'Historico',
+    colunas: ['id', 'quando', 'usuario', 'acao', 'alvo', 'detalhe'],
   },
   usuarios: {
     nome: 'Usuarios',
@@ -51,7 +56,26 @@ const ITERACOES_HASH = 300;
 // Funções para executar manualmente no editor
 // ==========================================================
 
-/** Execute uma vez para autorizar o script na sua conta (cria as abas, não cria usuários). */
+/**
+ * Execute UMA VEZ no editor: autoriza o acesso ao Drive, agenda o backup semanal
+ * (toda segunda, por volta das 3h) e já cria o primeiro backup.
+ */
+function instalarBackup() {
+  ScriptApp.getProjectTriggers()
+    .filter(function (t) { return t.getHandlerFunction() === 'backupSemanal'; })
+    .forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('backupSemanal').timeBased().everyWeeks(1).onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(3).create();
+  const r = fazerBackup_();
+  Logger.log('Backup automático ativado (toda segunda, ~3h). Primeiro backup: ' + r.nome);
+  Logger.log('Pasta: ' + r.pastaUrl);
+}
+
+/** Chamado pelo agendamento semanal. */
+function backupSemanal() {
+  fazerBackup_();
+}
+
+/** Executado uma vez por mim para autorizar o script (cria as abas, não cria usuários). */
 function autorizar() {
   Object.keys(ABAS).forEach(function (k) { obterAba_(k); });
   PropertiesService.getScriptProperties().getKeys();
@@ -122,6 +146,10 @@ function doPost(e) {
       CacheService.getScriptCache().remove('ses_' + req.sessao);
       return resposta_({ ok: true });
     }
+    if (req.action === 'statusBackup') {
+      exigirAdmin_(ses);
+      return resposta_({ ok: true, data: statusBackup_() });
+    }
 
     const lock = LockService.getScriptLock();
     lock.waitLock(15000);
@@ -131,21 +159,28 @@ function doPost(e) {
         // Regra de acesso: admin vê tudo; equipe só os pacientes em que é responsável.
         case 'list':
           return resposta_({ ok: true, data: dadosVisiveis_(ses) });
-        case 'upsertPaciente':
+        case 'upsertPaciente': {
           exigirId_(p);
-          return resposta_({ ok: true, data: salvarPaciente_(ses, p) });
-        case 'deletePaciente':
+          const r = salvarPaciente_(ses, p);
+          registrar_(ses, r.novo ? 'Cadastrou paciente' : 'Editou paciente', p.nome, '');
+          return resposta_({ ok: true, data: r });
+        }
+        case 'deletePaciente': {
           exigirId_(p);
           exigirDono_(ses, p.id);
+          const nome = nomePaciente_(p.id);
           apagarOnde_('pacientes', function (o) { return String(o.id) === String(p.id); });
           apagarOnde_('registros', function (o) { return String(o.pacienteId) === String(p.id); });
+          registrar_(ses, 'Excluiu paciente', nome, 'com todas as pesagens');
           return resposta_({ ok: true });
+        }
         case 'upsertRegistro': {
           exigirId_(p);
           exigirDono_(ses, p.pacienteId);
           const antigo = ler_('registros').filter(function (r) { return String(r.id) === String(p.id); })[0];
           if (antigo) exigirDono_(ses, antigo.pacienteId);
           gravar_('registros', p);
+          registrar_(ses, antigo ? 'Editou registro' : 'Registrou pesagem/medidas', nomePaciente_(p.pacienteId), resumoRegistro_(p));
           return resposta_({ ok: true, data: p.id });
         }
         case 'deleteRegistro': {
@@ -153,33 +188,56 @@ function doPost(e) {
           const reg = ler_('registros').filter(function (r) { return String(r.id) === String(p.id); })[0];
           if (reg) exigirDono_(ses, reg.pacienteId);
           apagarOnde_('registros', function (o) { return String(o.id) === String(p.id); });
+          if (reg) registrar_(ses, 'Excluiu registro', nomePaciente_(reg.pacienteId), resumoRegistro_(reg));
           return resposta_({ ok: true });
         }
-        case 'importar':
-          return resposta_({ ok: true, data: importar_(ses, p.pacientes || [], p.registros || []) });
+        case 'importar': {
+          const r = importar_(ses, p.pacientes || [], p.registros || []);
+          registrar_(ses, 'Importou dados do navegador', '', r.pacientes + ' paciente(s), ' + r.registros + ' registro(s)');
+          return resposta_({ ok: true, data: r });
+        }
         case 'replaceAll':
           exigirAdmin_(ses);
           substituir_('pacientes', p.pacientes || []);
           substituir_('registros', p.registros || []);
+          registrar_(ses, 'Restaurou backup', '', (p.pacientes || []).length + ' paciente(s)');
           return resposta_({ ok: true });
 
         // ----- conta -----
         case 'trocarSenha':
           trocarSenha_(ses, p.atual, p.nova);
+          registrar_(ses, 'Trocou a própria senha', '', '');
           return resposta_({ ok: true });
 
         // ----- usuários (admin) -----
         case 'listUsuarios':
           exigirAdmin_(ses);
           return resposta_({ ok: true, data: ler_('usuarios').map(publico_) });
-        case 'salvarUsuario':
+        case 'salvarUsuario': {
           exigirAdmin_(ses);
-          return resposta_({ ok: true, data: salvarUsuario_(ses, p) });
-        case 'excluirUsuario':
+          const u = salvarUsuario_(ses, p);
+          registrar_(ses, p.id ? 'Editou usuário' : 'Criou usuário', u.usuario, p.senha ? 'definiu senha provisória' : '');
+          return resposta_({ ok: true, data: u });
+        }
+        case 'excluirUsuario': {
           exigirAdmin_(ses);
           if (String(p.id) === String(ses.id)) throw new Error('Você não pode excluir o próprio usuário.');
+          const alvo = ler_('usuarios').filter(function (o) { return String(o.id) === String(p.id); })[0];
           apagarOnde_('usuarios', function (o) { return String(o.id) === String(p.id); });
+          registrar_(ses, 'Excluiu usuário', alvo ? alvo.usuario : String(p.id), '');
           return resposta_({ ok: true });
+        }
+
+        // ----- histórico e backup (admin) -----
+        case 'listHistorico':
+          exigirAdmin_(ses);
+          return resposta_({ ok: true, data: ler_('historico').slice(-150).reverse() });
+        case 'backupAgora': {
+          exigirAdmin_(ses);
+          const b = fazerBackup_();
+          registrar_(ses, 'Fez backup manual', '', b.nome);
+          return resposta_({ ok: true, data: statusBackup_() });
+        }
 
         default:
           return resposta_({ ok: false, error: 'Ação desconhecida: ' + req.action });
@@ -232,6 +290,7 @@ function login_(usuario, senha) {
     throw new Error('Usuário ou senha incorretos.');
   }
   cache.remove(chaveTent);
+  registrar_(u, 'Entrou no sistema', '', '');
 
   const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   cache.put('ses_' + token, JSON.stringify({ id: u.id }), SESSAO_SEGUNDOS);
@@ -349,7 +408,72 @@ function salvarPaciente_(ses, p) {
     p.responsavelId = existente ? existente.responsavelId : ses.id;
   }
   gravar_('pacientes', p);
-  return { id: p.id, responsavelId: p.responsavelId };
+  return { id: p.id, responsavelId: p.responsavelId, novo: !existente };
+}
+
+// ----- Histórico de alterações (quem fez o quê) -----
+function registrar_(ses, acao, alvo, detalhe) {
+  try {
+    anexar_('historico', [{
+      id: Utilities.getUuid(), quando: new Date().toISOString(),
+      usuario: ses && ses.usuario ? ses.usuario : '', acao: acao, alvo: alvo || '', detalhe: detalhe || '',
+    }]);
+  } catch (e) { /* o histórico nunca deve impedir a operação principal */ }
+}
+
+function nomePaciente_(id) {
+  const p = ler_('pacientes').filter(function (x) { return String(x.id) === String(id); })[0];
+  return p ? p.nome : '';
+}
+
+function resumoRegistro_(r) {
+  const partes = [];
+  if (r.data) partes.push(String(r.data).split('-').reverse().join('/'));
+  if (r.peso !== null && r.peso !== undefined && r.peso !== '') partes.push(r.peso + ' kg');
+  if (r.doseMg !== null && r.doseMg !== undefined && r.doseMg !== '') partes.push(r.doseMg + ' mg');
+  if (r.cintura !== null && r.cintura !== undefined && r.cintura !== '') partes.push('cintura ' + r.cintura + ' cm');
+  if (r.efeitos) partes.push('efeitos: ' + r.efeitos);
+  return partes.join(' · ');
+}
+
+// ----- Backup no Google Drive -----
+const PASTA_BACKUP = 'Controle de Peso - Backups';
+const MANTER_BACKUPS = 8;
+
+function fazerBackup_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const props = PropertiesService.getScriptProperties();
+  let pasta = null;
+  const idPasta = props.getProperty('PASTA_BACKUP_ID');
+  if (idPasta) { try { pasta = DriveApp.getFolderById(idPasta); if (pasta.isTrashed()) pasta = null; } catch (e) { pasta = null; } }
+  if (!pasta) {
+    pasta = DriveApp.createFolder(PASTA_BACKUP);
+    props.setProperty('PASTA_BACKUP_ID', pasta.getId());
+  }
+  const nome = 'Backup Controle de Peso ' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'dd-MM-yyyy HH.mm');
+  DriveApp.getFileById(ss.getId()).makeCopy(nome, pasta);
+
+  // mantém só os mais recentes
+  const arquivos = [];
+  const it = pasta.getFiles();
+  while (it.hasNext()) arquivos.push(it.next());
+  arquivos.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
+  arquivos.slice(MANTER_BACKUPS).forEach(function (a) { a.setTrashed(true); });
+
+  props.setProperty('ULTIMO_BACKUP', new Date().toISOString());
+  return { nome: nome, pastaUrl: pasta.getUrl() };
+}
+
+function statusBackup_() {
+  const props = PropertiesService.getScriptProperties();
+  let ativo = false;
+  let pastaUrl = '';
+  try {
+    ativo = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'backupSemanal'; });
+    const idPasta = props.getProperty('PASTA_BACKUP_ID');
+    if (idPasta) pastaUrl = DriveApp.getFolderById(idPasta).getUrl();
+  } catch (e) { /* sem autorização ainda */ }
+  return { ativo: ativo, ultimo: props.getProperty('ULTIMO_BACKUP') || '', pastaUrl: pastaUrl, manter: MANTER_BACKUPS };
 }
 
 /**
