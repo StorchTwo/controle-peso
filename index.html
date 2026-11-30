@@ -223,9 +223,9 @@
       <div class="modal__body stack">
         <p class="note note--warn" id="senhaAviso" hidden>Por segurança, crie uma nova senha antes de continuar.</p>
         <label class="f"><span>Senha atual</span><input type="password" name="atual" autocomplete="current-password" required /></label>
-        <label class="f"><span>Nova senha</span><input type="password" name="nova" autocomplete="new-password" required minlength="8" /></label>
-        <label class="f"><span>Confirmar nova senha</span><input type="password" name="confirma" autocomplete="new-password" required /></label>
-        <p class="hint">Mínimo de 8 caracteres, com letras e números.</p>
+        <label class="f"><span>Nova senha (só números)</span><input type="password" name="nova" data-pin inputmode="numeric" maxlength="12" autocomplete="new-password" required /></label>
+        <label class="f"><span>Confirmar nova senha</span><input type="password" name="confirma" data-pin inputmode="numeric" maxlength="12" autocomplete="new-password" required /></label>
+        <p class="hint">De 6 a 12 números. Evite sequências óbvias como 123456 ou 111111.</p>
         <p class="hint hint--error" id="senhaMsg" role="alert"></p>
       </div>
       <footer class="modal__foot">
@@ -255,8 +255,10 @@
         <label class="f"><span>Situação</span>
           <select name="ativo"><option value="true">Ativo</option><option value="false">Bloqueado</option></select>
         </label>
-        <label class="f"><span id="usuarioSenhaLabel">Senha provisória</span><input type="password" name="senha" autocomplete="new-password" /></label>
-        <p class="hint">A pessoa será obrigada a trocar a senha no primeiro acesso.</p>
+        <label class="f"><span id="usuarioSenhaLabel">Senha provisória (só números)</span>
+          <span class="date"><input type="text" name="senha" data-pin inputmode="numeric" maxlength="12" autocomplete="off" placeholder="6 a 12 números" style="padding-right:84px" />
+          <button type="button" class="btn btn--ghost btn--sm" data-action="gerar-pin" style="position:absolute;right:4px;top:4px">Gerar</button></span></label>
+        <p class="hint">Anote e entregue à pessoa. Ela será obrigada a trocar por outra senha numérica no primeiro acesso.</p>
       </div>
       <footer class="modal__foot">
         <button type="button" class="btn btn--ghost" data-close>Cancelar</button>
@@ -274,7 +276,7 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="loading" id="loading" hidden><span class="spinner"></span></div>
 
-  <script src="js/store.js?v=6"></script>
-  <script src="js/app.js?v=6"></script>
+  <script src="js/store.js?v=7"></script>
+  <script src="js/app.js?v=7"></script>
 </body>
 </html>
