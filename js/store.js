@@ -17,7 +17,7 @@ const Store = (() => {
   // Sozinho ele não dá acesso a nada — todos os dados exigem usuário e senha.
   const URL_PADRAO = "https://script.google.com/macros/s/AKfycbzm4LurVfOxvUAssVQMu2SCBEoHgBlSjmDQbsCpk25KtUZhvtWp63_lsyd9RBIDIa2qgQ/exec";
 
-  let data = { pacientes: [], registros: [] };
+  let data = { pacientes: [], registros: [], compras: [] };
   let cfg = { modo: URL_PADRAO ? "sheets" : "local", url: URL_PADRAO };
   let sessao = null; // { sessao, usuario: { id, nome, usuario, perfil, trocarSenha } }
 
@@ -77,10 +77,24 @@ const Store = (() => {
     };
   }
 
+  // Compra de frascos-ampola (estoque de medicação do paciente)
+  function normCompra(c) {
+    return {
+      id: String(c.id),
+      pacienteId: String(c.pacienteId),
+      data: String(c.data || "").slice(0, 10),
+      frascos: num(c.frascos) || 0,
+      mgPorFrasco: num(c.mgPorFrasco) || 0,
+      observacao: String(c.observacao || ""),
+      criadoEm: c.criadoEm || agora(),
+    };
+  }
+
   function normalizar(d) {
     return {
       pacientes: (d.pacientes || []).filter((p) => p.id).map(normPaciente),
       registros: (d.registros || []).filter((r) => r.id && r.pacienteId).map(normRegistro),
+      compras: (d.compras || []).filter((c) => c.id && c.pacienteId).map(normCompra),
     };
   }
 
@@ -95,7 +109,7 @@ const Store = (() => {
     try {
       return normalizar(JSON.parse(localStorage.getItem(KEY_DATA)) || {});
     } catch {
-      return { pacientes: [], registros: [] };
+      return { pacientes: [], registros: [], compras: [] };
     }
   }
 
@@ -189,7 +203,7 @@ const Store = (() => {
       if (mudouModo || mudouUrl) {
         limparSessao();
         sessionStorage.removeItem(KEY_LOCAL_OK);
-        data = { pacientes: [], registros: [] };
+        data = { pacientes: [], registros: [], compras: [] };
       }
     },
 
@@ -217,7 +231,7 @@ const Store = (() => {
       }
       limparSessao();
       sessionStorage.removeItem(KEY_LOCAL_OK);
-      data = { pacientes: [], registros: [] };
+      data = { pacientes: [], registros: [], compras: [] };
     },
 
     async trocarSenha(atual, nova) {
@@ -256,7 +270,7 @@ const Store = (() => {
       localStorage.removeItem(KEY_SENHA_LOCAL);
       localStorage.removeItem(KEY_DATA);
       sessionStorage.removeItem(KEY_LOCAL_OK);
-      data = { pacientes: [], registros: [] };
+      data = { pacientes: [], registros: [], compras: [] };
     },
     dadosLocaisSalvos() {
       return lerCacheLocal();
@@ -309,6 +323,27 @@ const Store = (() => {
         .sort((a, b) => a.data.localeCompare(b.data) || a.criadoEm.localeCompare(b.criadoEm));
     },
 
+    get compras() { return data.compras; },
+    comprasDe(pacienteId) {
+      return data.compras
+        .filter((c) => c.pacienteId === pacienteId)
+        .sort((a, b) => a.data.localeCompare(b.data) || a.criadoEm.localeCompare(b.criadoEm));
+    },
+    async salvarCompra(entrada) {
+      const existente = entrada.id ? data.compras.find((c) => c.id === entrada.id) : null;
+      const c = normCompra({ ...existente, ...entrada, id: entrada.id || uid(), criadoEm: existente ? existente.criadoEm : agora() });
+      if (nuvem()) await api("upsertCompra", c);
+      const i = data.compras.findIndex((x) => x.id === c.id);
+      if (i >= 0) data.compras[i] = c; else data.compras.push(c);
+      salvarCache();
+      return c;
+    },
+    async excluirCompra(id) {
+      if (nuvem()) await api("deleteCompra", { id });
+      data.compras = data.compras.filter((c) => c.id !== id);
+      salvarCache();
+    },
+
     async salvarPaciente(entrada) {
       const existente = entrada.id ? this.paciente(entrada.id) : null;
       const p = normPaciente({
@@ -345,6 +380,7 @@ const Store = (() => {
       if (nuvem()) await api("deletePaciente", { id });
       data.pacientes = data.pacientes.filter((p) => p.id !== id);
       data.registros = data.registros.filter((r) => r.pacienteId !== id);
+      data.compras = data.compras.filter((c) => c.pacienteId !== id);
       salvarCache();
     },
 
