@@ -255,7 +255,12 @@
       const totalMg = compras.reduce((s, c) => s + c.frascos * c.mgPorFrasco, 0);
       const frascos = compras.reduce((s, c) => s + c.frascos, 0);
       const aplicacoes = regs.filter((x) => x.doseMg > 0 && x.data >= inicio);
-      const usadoMg = aplicacoes.reduce((s, x) => s + x.doseMg, 0);
+      // A aplicação do início do tratamento (dose inicial do cadastro) também consome o estoque,
+      // exceto se já houver um registro com dose na própria data de início (não conta duas vezes).
+      const contaInicial = p.doseInicial > 0 && !!p.dataInicio && p.dataInicio >= inicio &&
+        !aplicacoes.some((x) => x.data === p.dataInicio);
+      const usadoMg = aplicacoes.reduce((s, x) => s + x.doseMg, 0) + (contaInicial ? p.doseInicial : 0);
+      const numAplicacoes = aplicacoes.length + (contaInicial ? 1 : 0);
       const saldoMg = Math.round((totalMg - usadoMg) * 100) / 100;
       const mgPorFrasco = compras[compras.length - 1].mgPorFrasco;
       const dose = doseAtual > 0 ? doseAtual : null;
@@ -264,7 +269,7 @@
       const frascosFechados = saldoMg > 0 && mgPorFrasco ? Math.floor(saldoMg / mgPorFrasco + 1e-9) : 0;
       const abertoMg = saldoMg > 0 ? Math.round((saldoMg - frascosFechados * mgPorFrasco) * 100) / 100 : 0;
       const ultimaDosePrevista = dosesRestantes > 0 && proximaAplicacao ? addDias(proximaAplicacao, 7 * (dosesRestantes - 1)) : null;
-      estoque = { inicio, totalMg, frascos, usadoMg, aplicacoes: aplicacoes.length, saldoMg, mgPorFrasco, dose, dosesRestantes, sobraMg, frascosFechados, abertoMg, ultimaDosePrevista };
+      estoque = { inicio, totalMg, frascos, usadoMg, aplicacoes: numAplicacoes, contaInicial, saldoMg, mgPorFrasco, dose, dosesRestantes, sobraMg, frascosFechados, abertoMg, ultimaDosePrevista };
       if (p.ativo && dose && dosesRestantes <= 1) {
         alertas.push({
           cls: dosesRestantes === 0 ? "late" : "warn", tipo: "estoque",
@@ -961,7 +966,7 @@
           ${!e ? `<p class="muted">Nenhuma compra registrada. Informe quantos frascos-ampola o paciente adquiriu e quantos mg tem cada frasco: o sistema desconta as doses aplicadas e mostra quantas ainda restam.</p>` : `
           <div class="estoque">
             <div><span>Adquirido</span><b>${e.frascos} frasco${e.frascos === 1 ? "" : "s"}</b><small>${mg(e.totalMg)} no total</small></div>
-            <div><span>Já aplicado</span><b>${mg(e.usadoMg)}</b><small>${e.aplicacoes} aplicação(ões) desde ${fmtData(e.inicio)}</small></div>
+            <div><span>Já aplicado</span><b>${mg(e.usadoMg)}</b><small>${e.aplicacoes} aplicação(ões) desde ${fmtData(e.inicio)}${e.contaInicial ? ", incluindo a dose inicial" : ""}</small></div>
             <div><span>Saldo</span><b class="${e.saldoMg <= 0 ? "gain" : ""}">${e.saldoMg < 0 ? "−" + mg(-e.saldoMg) : mg(e.saldoMg)}</b>
               <small>${e.saldoMg <= 0 ? "sem medicação" : [e.frascosFechados ? `${e.frascosFechados} frasco(s) fechado(s)` : "", e.abertoMg ? `${mg(e.abertoMg)} no frasco aberto` : ""].filter(Boolean).join(" + ")}</small></div>
             <div class="estoque__destaque ${e.dose && e.dosesRestantes <= 1 ? "estoque__destaque--alerta" : ""}"><span>Doses restantes</span><b>${e.dose ? e.dosesRestantes : "—"}</b>
@@ -1008,7 +1013,10 @@
     const anteriores = Store.comprasDe(pid);
     f.elements.id.value = c ? c.id : "";
     f.elements.pacienteId.value = pid;
-    f.elements.data.value = isoParaBr(c ? c.data : hoje());
+    // 1ª compra: sugere a data de início do tratamento (para a dose inicial entrar na conta)
+    const pac = Store.paciente(pid);
+    const dataSugerida = !anteriores.length && pac && pac.dataInicio && pac.dataInicio < hoje() ? pac.dataInicio : hoje();
+    f.elements.data.value = isoParaBr(c ? c.data : dataSugerida);
     f.elements.frascos.value = c ? c.frascos : 1;
     f.elements.mgPorFrasco.value = c ? c.mgPorFrasco : anteriores.length ? anteriores[anteriores.length - 1].mgPorFrasco : 15;
     f.elements.observacao.value = c ? c.observacao : "";
@@ -1756,7 +1764,7 @@
     });
     // Compras de frascos de 15 mg: uma no início e outra depois, com sobras diferentes por paciente
     pacientes.forEach((p, k) => {
-      const usado = registros.filter((r) => r.pacienteId === p.id).reduce((s, r) => s + (r.doseMg || 0), 0);
+      const usado = (p.doseInicial || 0) + registros.filter((r) => r.pacienteId === p.id).reduce((s, r) => s + (r.doseMg || 0), 0);
       const extra = [2, 15, 30, 0, 20, 10][k % 6];
       const total = Math.ceil((usado + extra) / 15);
       const primeira = Math.max(1, Math.ceil(total / 2));
