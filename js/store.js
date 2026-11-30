@@ -250,6 +250,13 @@ const Store = (() => {
     dadosLocaisSalvos() {
       return lerCacheLocal();
     },
+    /** Traz para a planilha os dados antigos do modo local (sem apagar nada lá) e recarrega. */
+    async importarLocais() {
+      const locais = lerCacheLocal();
+      const r = await api("importar", locais);
+      data = normalizar(await api("list"));
+      return r;
+    },
     apagarDadosLocais() {
       localStorage.removeItem(KEY_DATA);
     },
