@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=9" />
+  <link rel="stylesheet" href="css/style.css?v=10" />
 </head>
 <body class="is-locked">
   <!-- Tela de login -->
@@ -244,6 +244,35 @@
     </form>
   </dialog>
 
+  <!-- Modal: compra de frascos-ampola (estoque) -->
+  <dialog class="modal modal--sm" id="dlgCompra" aria-labelledby="dlgCompraTitle">
+    <form method="dialog" class="modal__box" id="formCompra" novalidate>
+      <header class="modal__head">
+        <h2 id="dlgCompraTitle">Registrar compra</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+      </header>
+      <div class="modal__body grid-form">
+        <input type="hidden" name="id" />
+        <input type="hidden" name="pacienteId" />
+        <label class="f f--full"><span>Data da compra</span>
+          <span class="date"><input name="data" data-date inputmode="numeric" placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off" /><button type="button" class="icon-btn date__btn" aria-label="Abrir calendário" tabindex="-1">📅</button><input type="date" class="date__native" tabindex="-1" aria-hidden="true" /></span></label>
+        <label class="f"><span>Frascos-ampola</span><input type="number" name="frascos" min="1" max="100" step="1" inputmode="numeric" /></label>
+        <label class="f"><span>mg por frasco</span><input type="number" name="mgPorFrasco" min="0.5" max="200" step="0.5" inputmode="decimal" list="listaMgFrasco" /></label>
+        <label class="f f--full"><span>Observação</span><input name="observacao" maxlength="200" placeholder="Ex.: lote, farmácia, forma de pagamento" /></label>
+        <p class="hint f--full" id="compraHint"></p>
+      </div>
+      <footer class="modal__foot">
+        <button type="button" class="btn btn--ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn--primary">Salvar compra</button>
+      </footer>
+    </form>
+  </dialog>
+  <datalist id="listaMgFrasco">
+    <option value="2.5"></option><option value="5"></option><option value="7.5"></option><option value="10"></option>
+    <option value="12.5"></option><option value="15"></option><option value="20"></option><option value="30"></option>
+    <option value="40"></option><option value="60"></option>
+  </datalist>
+
   <!-- Modal: link pessoal do paciente -->
   <dialog class="modal" id="dlgLink" aria-labelledby="dlgLinkTitle">
     <div class="modal__box">
@@ -318,7 +347,7 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="loading" id="loading" hidden><span class="spinner"></span></div>
 
-  <script src="js/store.js?v=9"></script>
-  <script src="js/app.js?v=9"></script>
+  <script src="js/store.js?v=10"></script>
+  <script src="js/app.js?v=10"></script>
 </body>
 </html>
