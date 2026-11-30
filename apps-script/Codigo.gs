@@ -25,7 +25,8 @@ const ABAS = {
     // Novas colunas sempre no FINAL da lista (a planilha existente é atualizada sozinha).
     colunas: ['id', 'nome', 'telefone', 'publico', 'dataInicio', 'pesoInicial', 'doseInicial',
               'pesoMeta', 'altura', 'observacoes', 'ativo', 'criadoEm', 'atualizadoEm',
-              'cinturaInicial', 'abdomenInicial', 'quadrilInicial', 'bracoInicial', 'coxaInicial'],
+              'cinturaInicial', 'abdomenInicial', 'quadrilInicial', 'bracoInicial', 'coxaInicial',
+              'responsavelId'],
   },
   registros: {
     nome: 'Registros',
@@ -128,23 +129,33 @@ function doPost(e) {
     try {
       switch (req.action) {
         // ----- dados -----
+        // Regra de acesso: admin vê tudo; equipe só os pacientes em que é responsável.
         case 'list':
-          return resposta_({ ok: true, data: { pacientes: ler_('pacientes'), registros: ler_('registros') } });
+          return resposta_({ ok: true, data: dadosVisiveis_(ses) });
         case 'upsertPaciente':
-          exigirId_(p); gravar_('pacientes', p);
-          return resposta_({ ok: true, data: p.id });
+          exigirId_(p);
+          return resposta_({ ok: true, data: salvarPaciente_(ses, p) });
         case 'deletePaciente':
           exigirId_(p);
+          exigirDono_(ses, p.id);
           apagarOnde_('pacientes', function (o) { return String(o.id) === String(p.id); });
           apagarOnde_('registros', function (o) { return String(o.pacienteId) === String(p.id); });
           return resposta_({ ok: true });
-        case 'upsertRegistro':
-          exigirId_(p); gravar_('registros', p);
-          return resposta_({ ok: true, data: p.id });
-        case 'deleteRegistro':
+        case 'upsertRegistro': {
           exigirId_(p);
+          exigirDono_(ses, p.pacienteId);
+          const antigo = ler_('registros').filter(function (r) { return String(r.id) === String(p.id); })[0];
+          if (antigo) exigirDono_(ses, antigo.pacienteId);
+          gravar_('registros', p);
+          return resposta_({ ok: true, data: p.id });
+        }
+        case 'deleteRegistro': {
+          exigirId_(p);
+          const reg = ler_('registros').filter(function (r) { return String(r.id) === String(p.id); })[0];
+          if (reg) exigirDono_(ses, reg.pacienteId);
           apagarOnde_('registros', function (o) { return String(o.id) === String(p.id); });
           return resposta_({ ok: true });
+        }
         case 'replaceAll':
           exigirAdmin_(ses);
           substituir_('pacientes', p.pacientes || []);
@@ -301,6 +312,43 @@ function publico_(u) {
     id: u.id, usuario: u.usuario, nome: u.nome, perfil: u.perfil,
     ativo: String(u.ativo) === 'true', trocarSenha: String(u.trocarSenha) === 'true', criadoEm: u.criadoEm,
   };
+}
+
+// ----- Visibilidade por responsável -----
+function ehAdmin_(ses) {
+  return ses.perfil === 'admin';
+}
+
+function dadosVisiveis_(ses) {
+  const pacientes = ler_('pacientes');
+  const registros = ler_('registros');
+  if (ehAdmin_(ses)) return { pacientes: pacientes, registros: registros };
+  const meus = pacientes.filter(function (x) { return String(x.responsavelId) === String(ses.id); });
+  const ids = {};
+  meus.forEach(function (x) { ids[String(x.id)] = true; });
+  return { pacientes: meus, registros: registros.filter(function (r) { return ids[String(r.pacienteId)]; }) };
+}
+
+function exigirDono_(ses, pacienteId) {
+  if (ehAdmin_(ses)) return;
+  const pac = ler_('pacientes').filter(function (x) { return String(x.id) === String(pacienteId); })[0];
+  if (!pac || String(pac.responsavelId) !== String(ses.id)) throw new Error('Você não tem acesso a este paciente.');
+}
+
+/** Equipe: o paciente fica sempre com quem cadastrou. Admin: pode escolher/trocar o responsável. */
+function salvarPaciente_(ses, p) {
+  const existente = ler_('pacientes').filter(function (x) { return String(x.id) === String(p.id); })[0];
+  if (existente && !ehAdmin_(ses) && String(existente.responsavelId) !== String(ses.id)) {
+    throw new Error('Você não tem acesso a este paciente.');
+  }
+  if (ehAdmin_(ses) && p.responsavelId) {
+    const existeUsuario = ler_('usuarios').some(function (u) { return String(u.id) === String(p.responsavelId); });
+    if (!existeUsuario) throw new Error('Responsável não encontrado.');
+  } else {
+    p.responsavelId = existente ? existente.responsavelId : ses.id;
+  }
+  gravar_('pacientes', p);
+  return { id: p.id, responsavelId: p.responsavelId };
 }
 
 function exigirAdmin_(ses) {
