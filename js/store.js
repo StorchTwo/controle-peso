@@ -150,6 +150,7 @@ const Store = (() => {
     get registros() { return data.registros; },
     get modo() { return cfg.modo; },
     urlPadrao: URL_PADRAO,
+    get permiteLocal() { return !URL_PADRAO || !!window.CP_PERMITIR_MODO_LOCAL; },
     get usuario() {
       if (nuvem()) return sessao ? sessao.usuario : null;
       return { id: "local", nome: "Usuário local", usuario: "local", perfil: "admin" };
@@ -160,6 +161,11 @@ const Store = (() => {
         const salvo = JSON.parse(localStorage.getItem(KEY_CFG));
         if (salvo) cfg = { modo: salvo.modo === "sheets" ? "sheets" : "local", url: salvo.url || URL_PADRAO };
       } catch { /* mantém padrão */ }
+      // No site publicado, sempre usa a planilha: ignora testes antigos do modo local
+      // (o modo local só existe na prévia/demonstração).
+      if (URL_PADRAO && !window.CP_PERMITIR_MODO_LOCAL) {
+        cfg = { modo: "sheets", url: cfg.modo === "sheets" && cfg.url ? cfg.url : URL_PADRAO };
+      }
       try { sessao = JSON.parse(sessionStorage.getItem(KEY_SESSAO)); } catch { sessao = null; }
       return this.config;
     },
