@@ -46,7 +46,6 @@ const SESSAO_SEGUNDOS = 6 * 60 * 60;   // 6 horas (máximo do CacheService)
 const MAX_TENTATIVAS = 5;
 const BLOQUEIO_SEGUNDOS = 15 * 60;
 const ITERACOES_HASH = 300;
-const SENHA_MIN = 8;
 
 // ==========================================================
 // Funções para executar manualmente no editor
@@ -396,10 +395,19 @@ function exigirAdmin_(ses) {
   if (ses.perfil !== 'admin') throw new Error('Apenas administradores podem fazer isso.');
 }
 
+/**
+ * Regra para senhas NOVAS (criação de usuário e troca de senha): somente números, 6 a 12 dígitos,
+ * sem sequências óbvias. Senhas antigas com letras continuam funcionando no login até serem trocadas.
+ */
 function validarSenha_(s) {
   s = String(s || '');
-  if (s.length < SENHA_MIN) throw new Error('A senha deve ter pelo menos ' + SENHA_MIN + ' caracteres.');
-  if (!/[a-zA-Z]/.test(s) || !/[0-9]/.test(s)) throw new Error('A senha deve ter letras e números.');
+  if (!/^\d{6,12}$/.test(s)) throw new Error('A senha deve ter de 6 a 12 números (somente dígitos).');
+  if (pinFraco_(s)) throw new Error('Senha muito fácil (ex.: 123456, 111111). Escolha outra sequência de números.');
+}
+
+function pinFraco_(s) {
+  if (/^(\d)\1+$/.test(s)) return true;
+  return '01234567890123456789'.indexOf(s) >= 0 || '98765432109876543210'.indexOf(s) >= 0;
 }
 
 function hash_(senha, salt) {
@@ -414,12 +422,14 @@ function gerarSalt_() {
   return Utilities.getUuid().replace(/-/g, '');
 }
 
+/** Senha provisória numérica de 8 dígitos (não óbvia). */
 function gerarSenha_() {
-  const letras = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
-  const nums = '23456789';
-  let s = '';
-  for (let i = 0; i < 8; i++) s += letras.charAt(Math.floor(Math.random() * letras.length));
-  for (let j = 0; j < 3; j++) s += nums.charAt(Math.floor(Math.random() * nums.length));
+  let s;
+  do {
+    s = '';
+    const bytes = Utilities.getUuid().replace(/\D/g, '') + Utilities.getUuid().replace(/\D/g, '');
+    for (let i = 0; i < 8; i++) s += bytes.charAt(i) || String(Math.floor(Math.random() * 10));
+  } while (pinFraco_(s));
   return s;
 }
 
