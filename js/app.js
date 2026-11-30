@@ -247,6 +247,33 @@
       if (dias > 21) alertas.push({ cls: "late", tipo: "sumiu", txt: `Sem registro há ${dias} dias` });
     }
 
+    // Estoque de medicação: frascos-ampola comprados × doses aplicadas desde a 1ª compra
+    let estoque = null;
+    const compras = Store.comprasDe(p.id);
+    if (compras.length) {
+      const inicio = compras[0].data;
+      const totalMg = compras.reduce((s, c) => s + c.frascos * c.mgPorFrasco, 0);
+      const frascos = compras.reduce((s, c) => s + c.frascos, 0);
+      const aplicacoes = regs.filter((x) => x.doseMg > 0 && x.data >= inicio);
+      const usadoMg = aplicacoes.reduce((s, x) => s + x.doseMg, 0);
+      const saldoMg = Math.round((totalMg - usadoMg) * 100) / 100;
+      const mgPorFrasco = compras[compras.length - 1].mgPorFrasco;
+      const dose = doseAtual > 0 ? doseAtual : null;
+      const dosesRestantes = dose ? Math.max(0, Math.floor(saldoMg / dose + 1e-9)) : null;
+      const sobraMg = dose && saldoMg > 0 ? Math.round((saldoMg - dosesRestantes * dose) * 100) / 100 : 0;
+      const frascosFechados = saldoMg > 0 && mgPorFrasco ? Math.floor(saldoMg / mgPorFrasco + 1e-9) : 0;
+      const abertoMg = saldoMg > 0 ? Math.round((saldoMg - frascosFechados * mgPorFrasco) * 100) / 100 : 0;
+      const ultimaDosePrevista = dosesRestantes > 0 && proximaAplicacao ? addDias(proximaAplicacao, 7 * (dosesRestantes - 1)) : null;
+      estoque = { inicio, totalMg, frascos, usadoMg, aplicacoes: aplicacoes.length, saldoMg, mgPorFrasco, dose, dosesRestantes, sobraMg, frascosFechados, abertoMg, ultimaDosePrevista };
+      if (p.ativo && dose && dosesRestantes <= 1) {
+        alertas.push({
+          cls: dosesRestantes === 0 ? "late" : "warn", tipo: "estoque",
+          txt: saldoMg < 0 ? `Estoque negativo: faltam ${mg(-saldoMg)} em compras registradas`
+            : dosesRestantes === 0 ? `Sem medicação para a próxima dose de ${mg(dose)}` : `Medicação acabando: só 1 dose de ${mg(dose)}`,
+        });
+      }
+    }
+
     // Marcos de conquista (5%, 10%, 15%, 20% do peso inicial e meta)
     const marcos = [];
     if (p.pesoInicial) {
@@ -271,7 +298,7 @@
     return {
       regs, regsPeso, ultimo, pesoAtual, perdido, perdidoPct, doseAtual, ultimaData, dias, status, variacaoUltima, imc, metaProg, semanas,
       medidas, temMedidas, doseDesde, semanasNaDose, revisarDose, ultimaAplicacao, proximaAplicacao, regsEfeitos, contagemEfeitos, efeitoIntensoRecente,
-      alertas, marcos, vitais, regsVitais,
+      alertas, marcos, vitais, regsVitais, estoque,
     };
   }
 
@@ -287,6 +314,7 @@
       aplicacao: `Olá, ${nome}! Tudo bem? Passando para lembrar da sua aplicação desta semana. Depois, nos envie seu peso e conte como você está se sentindo.${convite} Qualquer dúvida, estamos à disposição!`,
       pesagem: `Olá, ${nome}! Tudo bem? Passando para lembrar da sua pesagem semanal do acompanhamento. Quando puder, nos envie seu peso de hoje e como você tem se sentido.${convite} Obrigado!`,
       parabens: `Parabéns, ${nome}! 🎉 Você alcançou ${extra}. Isso é resultado da sua dedicação. Continue assim, estamos com você!`,
+      estoque: `Olá, ${nome}! Tudo bem? Pelo nosso controle, sua medicação está acabando: ${extra === "0" ? "não há mais doses para a próxima aplicação" : "resta apenas 1 dose"}. Vamos combinar a reposição para você não interromper o tratamento?`,
       link: `Olá, ${nome}! Este é o seu link pessoal para enviar seu peso semanal e contar como está se sentindo: ${extra}\n\nGuarde esta mensagem. O link é só seu, não compartilhe.`,
     };
     return "https://wa.me/" + d + "?text=" + encodeURIComponent(msgs[tipo] || msgs.pesagem);
@@ -485,7 +513,7 @@
                 <a class="list__item" href="#/paciente/${esc(p.id)}">
                   <span class="avatar avatar--alerta">!</span>
                   <span class="grow"><b>${esc(p.nome)}</b><small>${esc(r.alertas.map((a) => a.txt).join(" · "))}</small></span>
-                  ${r.alertas.slice(0, 1).map((a) => `<span class="badge badge--${a.cls}">${{ rapida: "Perda rápida", ganho: "Ganho", plato: "Platô", sumiu: "Sem registro" }[a.tipo]}</span>`).join("")}
+                  ${r.alertas.slice(0, 1).map((a) => `<span class="badge badge--${a.cls}">${{ rapida: "Perda rápida", ganho: "Ganho", plato: "Platô", sumiu: "Sem registro", estoque: "Estoque" }[a.tipo]}</span>`).join("")}
                 </a>`).join("")}
               ${intensos.map(({ p, r }) => `
                 <a class="list__item" href="#/paciente/${esc(p.id)}">
@@ -830,6 +858,8 @@
         <div class="card__body"><div class="chart" id="grafico"></div></div>
       </section>
 
+      ${cardEstoque(p, r)}
+
       ${cardMedidas}
 
       ${cardEfeitos(p, r)}
@@ -915,6 +945,112 @@
         </div>
       </section>`;
   }
+
+  // Estoque de medicação (ficha e relatório)
+  function cardEstoque(p, r, paraRelatorio = false) {
+    const e = r.estoque;
+    if (paraRelatorio && !e) return "";
+    const compras = Store.comprasDe(p.id);
+    const usoPct = e && e.totalMg ? Math.max(0, Math.min(100, (e.usadoMg / e.totalMg) * 100)) : 0;
+    const rendimento = e ? DOSES.filter((d) => d <= e.mgPorFrasco) : [];
+    return `
+      <section class="card">
+        <div class="card__head"><div><h2>Estoque de medicação</h2><p>Frascos-ampola adquiridos × doses aplicadas desde a primeira compra</p></div>
+          ${paraRelatorio ? "" : `<button class="btn btn--ghost btn--sm" data-action="registrar-compra" data-id="${esc(p.id)}">${ICON.plus}Registrar compra</button>`}</div>
+        <div class="card__body stack">
+          ${!e ? `<p class="muted">Nenhuma compra registrada. Informe quantos frascos-ampola o paciente adquiriu e quantos mg tem cada frasco: o sistema desconta as doses aplicadas e mostra quantas ainda restam.</p>` : `
+          <div class="estoque">
+            <div><span>Adquirido</span><b>${e.frascos} frasco${e.frascos === 1 ? "" : "s"}</b><small>${mg(e.totalMg)} no total</small></div>
+            <div><span>Já aplicado</span><b>${mg(e.usadoMg)}</b><small>${e.aplicacoes} aplicação(ões) desde ${fmtData(e.inicio)}</small></div>
+            <div><span>Saldo</span><b class="${e.saldoMg <= 0 ? "gain" : ""}">${e.saldoMg < 0 ? "−" + mg(-e.saldoMg) : mg(e.saldoMg)}</b>
+              <small>${e.saldoMg <= 0 ? "sem medicação" : [e.frascosFechados ? `${e.frascosFechados} frasco(s) fechado(s)` : "", e.abertoMg ? `${mg(e.abertoMg)} no frasco aberto` : ""].filter(Boolean).join(" + ")}</small></div>
+            <div class="estoque__destaque ${e.dose && e.dosesRestantes <= 1 ? "estoque__destaque--alerta" : ""}"><span>Doses restantes</span><b>${e.dose ? e.dosesRestantes : "—"}</b>
+              <small>${e.dose ? "de " + mg(e.dose) + (e.sobraMg > 0 ? ` · sobram ${mg(e.sobraMg)}` : "") : "informe a dose aplicada"}</small></div>
+          </div>
+          <div class="progress" role="progressbar" aria-label="Medicação já aplicada" aria-valuenow="${Math.round(usoPct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${usoPct}%"></i></div>
+          <p>${e.ultimaDosePrevista ? `Com o estoque atual, a <b>última dose</b> prevista é em <b>${fmtData(e.ultimaDosePrevista)}</b>.`
+            : e.dose ? `<b class="gain">Não há medicação suficiente para a próxima dose.</b>` : ""}
+            ${!paraRelatorio && e.dose && e.dosesRestantes <= 1 ? botaoWhats(p, "estoque", false, String(e.dosesRestantes), "Avisar sobre reposição") : ""}</p>
+
+          <div class="grid-2 grid-2--igual">
+            <div>
+              <h3 class="subtitulo">Rendimento de um frasco de ${mg(e.mgPorFrasco)}</h3>
+              <div class="table-wrap"><table>
+                <thead><tr><th>Dose</th><th class="r">Doses por frasco</th><th class="r">Sobra</th></tr></thead>
+                <tbody>${rendimento.map((d) => {
+                  const n = Math.floor(e.mgPorFrasco / d + 1e-9), sobra = Math.round((e.mgPorFrasco - n * d) * 100) / 100;
+                  return `<tr class="${d === e.dose ? "linha-atual" : ""}"><td>${mg(d)}${d === e.dose ? ' <span class="tag">atual</span>' : ""}</td><td class="r num"><b>${n}</b></td><td class="r num">${sobra ? mg(sobra) : "—"}</td></tr>`;
+                }).join("")}</tbody>
+              </table></div>
+            </div>
+            <div>
+              <h3 class="subtitulo">Compras</h3>
+              <div class="list">${[...compras].reverse().map((c) => `
+                <div class="list__item">
+                  <span class="dia"><small>${c.data.slice(0, 4)}</small><b>${fmtCurta(c.data)}</b></span>
+                  <span class="grow"><b>${c.frascos} × ${mg(c.mgPorFrasco)} = ${mg(c.frascos * c.mgPorFrasco)}</b><small>${c.observacao ? esc(c.observacao) : "frasco-ampola"}</small></span>
+                  ${paraRelatorio ? "" : `<button class="icon-btn" data-action="editar-compra" data-id="${esc(c.id)}" aria-label="Editar compra de ${fmtData(c.data)}">${ICON.edit}</button>
+                  <button class="icon-btn" data-action="excluir-compra" data-id="${esc(c.id)}" aria-label="Excluir compra de ${fmtData(c.data)}">${ICON.trash}</button>`}
+                </div>`).join("")}</div>
+            </div>
+          </div>`}
+        </div>
+      </section>`;
+  }
+
+  // Janela: registrar/editar compra de frascos-ampola
+  function abrirCompra({ pacienteId = "", compraId = "" } = {}) {
+    const f = $("#formCompra");
+    f.reset();
+    $$(".f", f).forEach((x) => x.classList.remove("is-invalid"));
+    const c = compraId ? Store.compras.find((x) => x.id === compraId) : null;
+    const pid = c ? c.pacienteId : pacienteId;
+    const anteriores = Store.comprasDe(pid);
+    f.elements.id.value = c ? c.id : "";
+    f.elements.pacienteId.value = pid;
+    f.elements.data.value = isoParaBr(c ? c.data : hoje());
+    f.elements.frascos.value = c ? c.frascos : 1;
+    f.elements.mgPorFrasco.value = c ? c.mgPorFrasco : anteriores.length ? anteriores[anteriores.length - 1].mgPorFrasco : 15;
+    f.elements.observacao.value = c ? c.observacao : "";
+    $("#dlgCompraTitle").textContent = (c ? "Editar compra" : "Registrar compra") + " — " + ((Store.paciente(pid) || {}).nome || "");
+    dicaCompra();
+    $("#dlgCompra").showModal();
+    setTimeout(() => f.elements.frascos.focus(), 50);
+  }
+
+  function dicaCompra() {
+    const f = $("#formCompra");
+    const n = Number(f.elements.frascos.value), m = Number(f.elements.mgPorFrasco.value);
+    const p = Store.paciente(f.elements.pacienteId.value);
+    const dose = p ? resumo(p).doseAtual : null;
+    if (!(n > 0 && m > 0)) { $("#compraHint").textContent = ""; return; }
+    const total = n * m;
+    $("#compraHint").innerHTML = `Total: <b>${mg(total)}</b>` +
+      (dose > 0 ? ` · rende <b>${Math.floor(total / dose + 1e-9)} dose(s) de ${mg(dose)}</b> (dose atual do paciente)` : "") +
+      ` · cada frasco rende ${DOSES.filter((d) => d <= m).map((d) => `${Math.floor(m / d + 1e-9)}× ${nfDose.format(d)}`).join(", ")} mg`;
+  }
+  $("#formCompra").addEventListener("input", dicaCompra);
+
+  $("#formCompra").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const el = f.elements;
+    $$(".f", f).forEach((x) => x.classList.remove("is-invalid"));
+    const dataIso = brParaIso(el.data.value);
+    const frascos = Number(el.frascos.value), mgF = Number(String(el.mgPorFrasco.value).replace(",", "."));
+    const marcar = (n) => el[n].closest(".f").classList.add("is-invalid");
+    if (!dataIso) { marcar("data"); toast("Data inválida. Use dd/mm/aaaa.", "error"); return; }
+    if (!(Number.isInteger(frascos) && frascos >= 1 && frascos <= 100)) { marcar("frascos"); toast("Informe a quantidade de frascos (1 a 100).", "error"); return; }
+    if (!(mgF > 0 && mgF <= 200)) { marcar("mgPorFrasco"); toast("Informe quantos mg tem cada frasco.", "error"); return; }
+    try {
+      await executar(() => Store.salvarCompra({
+        id: el.id.value || undefined, pacienteId: el.pacienteId.value, data: dataIso,
+        frascos, mgPorFrasco: mgF, observacao: el.observacao.value.trim(),
+      }), "Compra registrada");
+    } catch { return; }
+    $("#dlgCompra").close();
+    render();
+  });
 
   // Faixa de alertas clínicos e conquistas (ficha)
   function faixaAlertas(p, r) {
@@ -1192,6 +1328,8 @@
         ${cardEfeitos(p, r, true)}
 
         ${cardVitais(p, r, true)}
+
+        ${cardEstoque(p, r, true)}
 
         ${r.marcos.length ? `<section class="card"><div class="card__head"><h2>Conquistas</h2></div><div class="card__body"><div class="faixa faixa--simples">
           ${r.marcos.map((m) => `<span class="medalha medalha--sm">${esc(m.curto)} <small>${fmtData(m.data)}</small></span>`).join("")}</div></div></section>` : ""}
@@ -1546,11 +1684,13 @@
 
   function exportarResumo() {
     const linhas = [["Paciente", "Telefone", "Público", "Situação", "Data início", "Peso inicial (kg)", "Peso atual (kg)", "Peso perdido (kg)", "Perdido (%)", "Dose inicial (mg)", "Dose atual (mg)", "Última pesagem", "Nº pesagens", "Peso meta (kg)",
-      ...MEDIDAS.flatMap(({ nome }) => [`${nome} inicial (cm)`, `${nome} atual (cm)`, `${nome} perdida (cm)`])]];
+      ...MEDIDAS.flatMap(({ nome }) => [`${nome} inicial (cm)`, `${nome} atual (cm)`, `${nome} perdida (cm)`]),
+      "Frascos adquiridos", "Medicação adquirida (mg)", "Medicação aplicada (mg)", "Saldo (mg)", "Doses restantes", "Última dose prevista"]];
     Store.pacientes.forEach((p) => {
       const r = resumo(p);
       linhas.push([p.nome, p.telefone, p.publico, r.status.txt, fmtData(p.dataInicio), p.pesoInicial, r.pesoAtual, r.perdido, r.perdidoPct, p.doseInicial, r.doseAtual, fmtData(r.ultimaData), r.regsPeso.length, p.pesoMeta,
-        ...MEDIDAS.flatMap(({ k }) => [r.medidas[k].inicial, r.medidas[k].atual, r.medidas[k].perdido])]);
+        ...MEDIDAS.flatMap(({ k }) => [r.medidas[k].inicial, r.medidas[k].atual, r.medidas[k].perdido]),
+        ...(r.estoque ? [r.estoque.frascos, r.estoque.totalMg, r.estoque.usadoMg, r.estoque.saldoMg, r.estoque.dosesRestantes, fmtData(r.estoque.ultimaDosePrevista)] : ["", "", "", "", "", ""])]);
     });
     baixar(`resumo-pacientes-${hoje()}.csv`, csv(linhas), "text/csv;charset=utf-8");
   }
@@ -1585,7 +1725,7 @@
       ["Paciente Exemplo 5", "Clínica Centro", 92.5, 9, 78, 168],
       ["Paciente Exemplo 6", "Convênio", 120.3, 3, 95, 182],
     ];
-    const pacientes = [], registros = [];
+    const pacientes = [], registros = [], compras = [];
     base.forEach(([nome, publico, peso, semanas, meta, altura], k) => {
       const id = Store.uid() + k;
       const inicio = addDias(hoje(), -7 * semanas - (k % 3));
@@ -1614,7 +1754,16 @@
           origem: k === 0 && s === ultimaSemana ? "paciente" : "", observacao: s === 5 ? "Leve náusea nos 2 primeiros dias" : "" });
       }
     });
-    return { pacientes, registros };
+    // Compras de frascos de 15 mg: uma no início e outra depois, com sobras diferentes por paciente
+    pacientes.forEach((p, k) => {
+      const usado = registros.filter((r) => r.pacienteId === p.id).reduce((s, r) => s + (r.doseMg || 0), 0);
+      const extra = [2, 15, 30, 0, 20, 10][k % 6];
+      const total = Math.ceil((usado + extra) / 15);
+      const primeira = Math.max(1, Math.ceil(total / 2));
+      compras.push({ id: Store.uid() + "c1" + k, pacienteId: p.id, data: p.dataInicio, frascos: primeira, mgPorFrasco: 15, observacao: "Compra inicial" });
+      if (total > primeira) compras.push({ id: Store.uid() + "c2" + k, pacienteId: p.id, data: addDias(p.dataInicio, 35), frascos: total - primeira, mgPorFrasco: 15, observacao: "Reposição" });
+    });
+    return { pacientes, registros, compras };
   }
 
   // ---------------------------------------------------------
@@ -1854,6 +2003,16 @@
       case "registrar-medidas": abrirRegistro({ pacienteId: id, aba: "medidas" }); break;
       case "registrar-efeitos": abrirRegistro({ pacienteId: id, aba: "efeitos" }); break;
       case "registrar-exames": abrirRegistro({ pacienteId: id, aba: "exames" }); break;
+      case "registrar-compra": abrirCompra({ pacienteId: id }); break;
+      case "editar-compra": abrirCompra({ compraId: id }); break;
+      case "excluir-compra": {
+        const c = Store.compras.find((x) => x.id === id);
+        if (c && (await confirmar("Excluir compra?", `A compra de ${c.frascos} frasco(s) de ${mg(c.mgPorFrasco)} em ${fmtData(c.data)} será apagada e o saldo recalculado.`))) {
+          try { await executar(() => Store.excluirCompra(id), "Compra excluída"); } catch { break; }
+          render();
+        }
+        break;
+      }
       case "link-paciente": abrirLink(id); break;
       case "novo-link":
       case "desativar-link": {
