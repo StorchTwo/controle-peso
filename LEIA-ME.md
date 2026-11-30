@@ -54,7 +54,12 @@ Pronto. Agora qualquer computador ou celular com a URL acessa os mesmos dados, d
 - **Regra no servidor:** o Apps Script só devolve a cada pessoa os pacientes dela. Mesmo alguém que mexa no navegador não enxerga dados de outro usuário.
 - **Conexão já gravada:** o endereço da planilha está embutido no sistema, então cada aparelho abre direto na tela de usuário e senha. Sozinho, ele não dá acesso a nada.
 - **Bloquear alguém:** edite o usuário e marque **Bloqueado**. O acesso é cortado na hora, inclusive em sessões que já estavam abertas.
-- **Regras de senha:** mínimo de 8 caracteres, com letras e números. Depois de 5 senhas erradas, o usuário fica bloqueado por 15 minutos.
+- **Regras de senha:**
+  - Senhas novas usam **somente números**, de **6 a 12 dígitos**. Sequências óbvias, como 123456 ou 111111, são recusadas.
+  - No celular, o campo abre o teclado numérico.
+  - Senhas antigas com letras continuam funcionando: no login, toque em **"Minha senha tem letras"** para abrir o teclado completo.
+  - Depois de 5 senhas erradas, o usuário fica bloqueado por 15 minutos.
+- **Senha provisória:** ao criar um usuário, o botão **Gerar** cria uma senha numérica de 8 dígitos para entregar à pessoa.
 - **Sessão:** dura até 6 horas e o sistema também sai sozinho após 30 minutos sem uso. Ao fechar a aba, é preciso entrar de novo.
 - **Esqueceu a senha do admin?** No Apps Script, execute a função `redefinirSenhaAdmin`. Ela gera uma nova senha provisória no Registro de execução.
 - **Modo "Neste navegador":** sem planilha, o sistema pede uma senha local, que só trava a tela daquele navegador. Se você esquecer essa senha, é preciso apagar os dados locais. Por isso, faça backups.
