@@ -55,6 +55,22 @@
       `${reg.intensidade ? `<span class="chip-int">${INTENSIDADES[reg.intensidade] || ""}</span>` : ""}</span>`;
   };
 
+  // Exames e sinais vitais (opcionais em cada registro)
+  const VITAIS = [
+    { k: "paSis", nome: "Pressão sistólica", un: "mmHg", min: 70, max: 250, step: 1 },
+    { k: "paDia", nome: "Pressão diastólica", un: "mmHg", min: 40, max: 150, step: 1 },
+    { k: "glicemia", nome: "Glicemia de jejum", un: "mg/dL", min: 40, max: 600, step: 1 },
+    { k: "hba1c", nome: "Hemoglobina glicada (HbA1c)", un: "%", min: 3, max: 20, step: 0.1 },
+    { k: "colesterol", nome: "Colesterol total", un: "mg/dL", min: 50, max: 500, step: 1 },
+    { k: "triglicerides", nome: "Triglicerídeos", un: "mg/dL", min: 20, max: 2000, step: 1 },
+  ];
+  const fmtVital = (k, v) => {
+    if (v === null || v === undefined || isNaN(v)) return "—";
+    const def = VITAIS.find((x) => x.k === k);
+    return k === "hba1c" ? nf1.format(v) + "%" : Math.round(v) + " " + def.un;
+  };
+  const textoPA = (reg) => (reg && reg.paSis != null && reg.paDia != null ? `${Math.round(reg.paSis)}/${Math.round(reg.paDia)}` : null);
+
   const numOuNull = (v) => (v === "" || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v));
 
   // Datas: internamente AAAA-MM-DD; na tela sempre DD/MM/AAAA.
@@ -207,28 +223,83 @@
     regsEfeitos.forEach((x) => listaEfeitos(x).forEach((k) => { contagemEfeitos[k] = (contagemEfeitos[k] || 0) + 1; }));
     const efeitoIntensoRecente = regsEfeitos.filter((x) => x.intensidade === "intenso" && diasEntre(x.data, hoje()) <= 14).pop() || null;
 
+    // Alertas clínicos automáticos (lembretes para a equipe revisar com o médico)
+    const alertas = [];
+    if (p.ativo) {
+      const n = regsPeso.length;
+      if (n >= 1) {
+        const ult = regsPeso[n - 1];
+        const ref = n >= 2 ? regsPeso[n - 2] : { data: p.dataInicio, peso: p.pesoInicial };
+        const intervalo = diasEntre(ref.data, ult.data);
+        if (intervalo >= 5 && ref.peso != null) {
+          const porSemana = (ref.peso - ult.peso) / (intervalo / 7);
+          if (porSemana > 1.5 || (porSemana / ref.peso) * 100 > 2)
+            alertas.push({ cls: "late", tipo: "rapida", txt: `Perda rápida: ${nf1.format(porSemana)} kg/semana` });
+          if (ult.peso - ref.peso >= 1 && perdido > 0)
+            alertas.push({ cls: "warn", tipo: "ganho", txt: `Ganho de ${nf1.format(ult.peso - ref.peso)} kg na última pesagem` });
+        }
+        // Platô: 3 semanas ou mais perdendo menos de 0,5 kg
+        const corte = addDias(ult.data, -21);
+        const base = [...regsPeso].reverse().find((x) => x.data <= corte) || (p.dataInicio && p.dataInicio <= corte ? { data: p.dataInicio, peso: p.pesoInicial } : null);
+        if (base && base.peso != null && base.peso - ult.peso < 0.5 && regsPeso.filter((x) => x.data > base.data).length >= 2)
+          alertas.push({ cls: "warn", tipo: "plato", txt: `Platô: ${nf1.format(Math.max(0, base.peso - ult.peso))} kg em ${Math.round(diasEntre(base.data, ult.data) / 7)} semanas` });
+      }
+      if (dias > 21) alertas.push({ cls: "late", tipo: "sumiu", txt: `Sem registro há ${dias} dias` });
+    }
+
+    // Marcos de conquista (5%, 10%, 15%, 20% do peso inicial e meta)
+    const marcos = [];
+    if (p.pesoInicial) {
+      [5, 10, 15, 20].forEach((m) => {
+        const x = regsPeso.find((y) => ((p.pesoInicial - y.peso) / p.pesoInicial) * 100 >= m);
+        if (x) marcos.push({ id: m + "%", txt: `${m}% do peso inicial`, curto: `${m}%`, data: x.data });
+      });
+      if (p.pesoMeta) {
+        const x = regsPeso.find((y) => y.peso <= p.pesoMeta);
+        if (x) marcos.push({ id: "meta", txt: "meta de peso", curto: "Meta", data: x.data });
+      }
+    }
+
+    // Exames e sinais vitais: primeiro e último valor de cada um
+    const vitais = {};
+    VITAIS.forEach(({ k }) => {
+      const com = regs.filter((x) => x[k] != null);
+      vitais[k] = { primeiro: com.length ? com[0][k] : null, atual: com.length ? com[com.length - 1][k] : null, data: com.length ? com[com.length - 1].data : null, n: com.length };
+    });
+    const regsVitais = regs.filter((x) => VITAIS.some(({ k }) => x[k] != null));
+
     return {
       regs, regsPeso, ultimo, pesoAtual, perdido, perdidoPct, doseAtual, ultimaData, dias, status, variacaoUltima, imc, metaProg, semanas,
       medidas, temMedidas, doseDesde, semanasNaDose, revisarDose, ultimaAplicacao, proximaAplicacao, regsEfeitos, contagemEfeitos, efeitoIntensoRecente,
+      alertas, marcos, vitais, regsVitais,
     };
   }
 
   // Lembrete por WhatsApp (abre o WhatsApp com a mensagem pronta; nada é enviado automaticamente)
-  function whatsLink(p, tipo = "pesagem") {
+  function whatsLink(p, tipo = "pesagem", extra = "") {
     let d = String(p.telefone || "").replace(/\D/g, "");
     if (d.length < 10) return null;
     if (d.length <= 11) d = "55" + d.replace(/^0+/, "");
     const nome = p.nome.trim().split(/\s+/)[0];
-    const msg = tipo === "aplicacao"
-      ? `Olá, ${nome}! Tudo bem? Passando para lembrar da sua aplicação desta semana. Depois, nos envie seu peso e conte como você está se sentindo. Qualquer dúvida, estamos à disposição!`
-      : `Olá, ${nome}! Tudo bem? Passando para lembrar da sua pesagem semanal do acompanhamento. Quando puder, nos envie seu peso de hoje e como você tem se sentido. Obrigado!`;
-    return "https://wa.me/" + d + "?text=" + encodeURIComponent(msg);
+    const temLink = Store.modo === "sheets" && linkAtivo(p);
+    const convite = temLink ? ` Você pode enviar pelo seu link pessoal: ${urlLinkPaciente(p)}` : "";
+    const msgs = {
+      aplicacao: `Olá, ${nome}! Tudo bem? Passando para lembrar da sua aplicação desta semana. Depois, nos envie seu peso e conte como você está se sentindo.${convite} Qualquer dúvida, estamos à disposição!`,
+      pesagem: `Olá, ${nome}! Tudo bem? Passando para lembrar da sua pesagem semanal do acompanhamento. Quando puder, nos envie seu peso de hoje e como você tem se sentido.${convite} Obrigado!`,
+      parabens: `Parabéns, ${nome}! 🎉 Você alcançou ${extra}. Isso é resultado da sua dedicação. Continue assim, estamos com você!`,
+      link: `Olá, ${nome}! Este é o seu link pessoal para enviar seu peso semanal e contar como está se sentindo: ${extra}\n\nGuarde esta mensagem. O link é só seu, não compartilhe.`,
+    };
+    return "https://wa.me/" + d + "?text=" + encodeURIComponent(msgs[tipo] || msgs.pesagem);
   }
-  function botaoWhats(p, tipo, compacto = false) {
-    const link = whatsLink(p, tipo);
-    if (!link) return compacto ? "" : `<span class="hint" title="Cadastre o telefone do paciente para enviar lembretes">sem WhatsApp</span>`;
-    return `<a class="btn btn--ghost btn--sm btn--whats" href="${esc(link)}" target="_blank" rel="noopener" title="Abrir o WhatsApp com a mensagem de lembrete pronta">${ICON.whats}${compacto ? "" : "<span>WhatsApp</span>"}</a>`;
+  function botaoWhats(p, tipo, compacto = false, extra = "", rotulo = "WhatsApp") {
+    const link = whatsLink(p, tipo, extra);
+    if (!link) return compacto ? "" : `<span class="hint" title="Cadastre o telefone do paciente para enviar pelo WhatsApp">sem WhatsApp</span>`;
+    return `<a class="btn btn--ghost btn--sm btn--whats" href="${esc(link)}" target="_blank" rel="noopener" title="Abrir o WhatsApp com a mensagem pronta">${ICON.whats}${compacto ? "" : `<span>${esc(rotulo)}</span>`}</a>`;
   }
+
+  // Link pessoal do paciente (envio sem login)
+  const linkAtivo = (p) => !!(p.linkToken && p.linkExpira && p.linkExpira >= hoje());
+  const urlLinkPaciente = (p) => new URL("enviar.html", location.href.split("#")[0]).href + "#t=" + p.linkToken;
   const diaSemana = (iso) => dt(iso).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
 
   const badge = (s) => `<span class="badge badge--${s.cls}">${s.txt}</span>`;
@@ -317,6 +388,9 @@
     scale: '<svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/></svg>',
     ruler: '<svg viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></svg>',
     whats: '<svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.2L4 20Z"/><path d="M9 9.5c.3 2.2 2.3 4.2 4.5 4.5l1.2-1.2 2 1-.4 1.6c-3.6.4-8-4-7.6-7.6L10.3 7l1 2L10.2 10"/></svg>',
+    grafico: '<svg viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="m7 15 4-4 3 3 5-6"/></svg>',
+    link: '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+    exame: '<svg viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>',
     doc: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
     pill: '<svg viewBox="0 0 24 24"><rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><path d="m9.5 9.5 5 5"/></svg>',
     olho: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -330,7 +404,8 @@
     cabecalho(
       "Painel",
       new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }),
-      `<a href="#/registrar" class="btn btn--primary">${ICON.scale}Pesagem da semana</a>`
+      `<a href="#/resultados" class="btn btn--ghost">${ICON.grafico}<span class="btn--hide-sm">Resultados</span></a>
+       <a href="#/registrar" class="btn btn--primary">${ICON.scale}Pesagem da semana</a>`
     );
     const view = $("#view");
 
@@ -358,6 +433,14 @@
     // Atenção clínica: dose há 4+ semanas sem ajuste e efeitos intensos recentes
     const revisar = linhas.filter((l) => l.r.revisarDose).sort((a, b) => b.r.semanasNaDose - a.r.semanasNaDose);
     const intensos = linhas.filter((l) => l.r.efeitoIntensoRecente).sort((a, b) => b.r.efeitoIntensoRecente.data.localeCompare(a.r.efeitoIntensoRecente.data));
+    const comAlertas = linhas.filter((l) => l.r.alertas.length);
+    // Conquistas dos últimos 21 dias e envios feitos pelos próprios pacientes (7 dias)
+    const conquistas = linhas
+      .flatMap(({ p, r }) => r.marcos.filter((m) => diasEntre(m.data, hoje()) <= 21).map((m) => ({ p, m })))
+      .sort((a, b) => b.m.data.localeCompare(a.m.data));
+    const enviados = Store.registros
+      .filter((x) => x.origem === "paciente" && diasEntre(x.data, hoje()) <= 7)
+      .sort((a, b) => b.criadoEm.localeCompare(a.criadoEm));
 
     // por público
     const grupos = {};
@@ -397,7 +480,13 @@
         <div class="card">
           <div class="card__head"><div><h2>Atenção clínica</h2><p>Para a equipe revisar com o médico responsável</p></div></div>
           <div class="card__body">
-            ${revisar.length || intensos.length ? `<div class="list">
+            ${revisar.length || intensos.length || comAlertas.length ? `<div class="list">
+              ${comAlertas.map(({ p, r }) => `
+                <a class="list__item" href="#/paciente/${esc(p.id)}">
+                  <span class="avatar avatar--alerta">!</span>
+                  <span class="grow"><b>${esc(p.nome)}</b><small>${esc(r.alertas.map((a) => a.txt).join(" · "))}</small></span>
+                  ${r.alertas.slice(0, 1).map((a) => `<span class="badge badge--${a.cls}">${{ rapida: "Perda rápida", ganho: "Ganho", plato: "Platô", sumiu: "Sem registro" }[a.tipo]}</span>`).join("")}
+                </a>`).join("")}
               ${intensos.map(({ p, r }) => `
                 <a class="list__item" href="#/paciente/${esc(p.id)}">
                   <span class="avatar avatar--alerta">!</span>
@@ -410,7 +499,36 @@
                   <span class="grow"><b>${esc(p.nome)}</b><small>${r.semanasNaDose} semanas em ${mg(r.doseAtual)} (desde ${fmtData(r.doseDesde)})</small></span>
                   <span class="badge badge--warn">Avaliar dose</span>
                 </a>`).join("")}
-            </div>` : `<p class="muted">Nada pendente: nenhum efeito intenso nos últimos 14 dias e nenhuma dose parada há 4+ semanas.</p>`}
+            </div>` : `<p class="muted">Nada pendente: sem efeitos intensos, perdas rápidas, platôs, ganhos de peso ou doses paradas há 4+ semanas.</p>`}
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card__head"><div><h2>Conquistas recentes</h2><p>Marcos atingidos nos últimos 21 dias</p></div></div>
+          <div class="card__body">
+            ${conquistas.length ? `<div class="list">${conquistas.slice(0, 8).map(({ p, m }) => `
+              <div class="list__item">
+                <span class="medalha">${esc(m.curto)}</span>
+                <a class="grow" href="#/paciente/${esc(p.id)}"><b>${esc(p.nome)}</b><small>Atingiu ${esc(m.txt)} em ${fmtData(m.data)}</small></a>
+                ${botaoWhats(p, "parabens", false, m.id === "meta" ? "a sua meta de peso" : `${m.curto} de perda do seu peso inicial`, "Parabéns")}
+              </div>`).join("")}</div>` : `<p class="muted">Nenhum marco novo nos últimos 21 dias. Os marcos são 5%, 10%, 15% e 20% de perda e a meta de peso.</p>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card__head"><div><h2>Enviados pelos pacientes</h2><p>Registros recebidos pelo link pessoal (últimos 7 dias)</p></div></div>
+          <div class="card__body">
+            ${enviados.length ? `<div class="list">${enviados.slice(0, 8).map((reg) => {
+              const p = Store.paciente(reg.pacienteId);
+              if (!p) return "";
+              return `<a class="list__item" href="#/paciente/${esc(p.id)}">
+                <span class="dia"><small>${diaSemana(reg.data)}</small><b>${fmtCurta(reg.data)}</b></span>
+                <span class="grow"><b>${esc(p.nome)}</b>${efeitosHtml(reg)}<small>${reg.doseMg != null ? mg(reg.doseMg) : ""}${reg.observacao ? (reg.doseMg != null ? " · " : "") + esc(reg.observacao) : ""}</small></span>
+                <span class="num"><b>${reg.peso != null ? kg(reg.peso) : "—"}</b></span>
+              </a>`;
+            }).join("")}</div>` : `<p class="muted">Nenhum envio recente. Gere o link pessoal na ficha do paciente (botão <b>Link do paciente</b>) e mande pelo WhatsApp.</p>`}
           </div>
         </div>
       </section>
@@ -621,6 +739,7 @@
       `<button class="btn btn--primary" data-action="registrar" data-id="${esc(p.id)}">${ICON.scale}Registrar pesagem</button>
        <button class="btn btn--ghost btn--hide-sm" data-action="registrar-medidas" data-id="${esc(p.id)}">${ICON.ruler}Medidas</button>
        ${botaoWhats(p, "pesagem", true)}
+       ${Store.modo === "sheets" ? `<button class="btn btn--ghost" data-action="link-paciente" data-id="${esc(p.id)}" title="Link para o paciente enviar o próprio peso">${ICON.link}<span class="btn--hide-sm">Link do paciente</span></button>` : ""}
        <a class="btn btn--ghost" href="#/relatorio/${esc(p.id)}" title="Relatório para imprimir ou salvar em PDF">${ICON.doc}<span class="btn--hide-sm">Relatório</span></a>
        <button class="btn btn--ghost" data-action="editar-paciente" data-id="${esc(p.id)}">${ICON.edit}<span class="btn--hide-sm">Editar</span></button>
        <button class="icon-btn" data-action="excluir-paciente" data-id="${esc(p.id)}" aria-label="Excluir paciente" title="Excluir paciente">${ICON.trash}</button>`
@@ -704,6 +823,8 @@
         </div>
       </section>
 
+      ${faixaAlertas(p, r)}
+
       <section class="card">
         <div class="card__head"><div><h2>Evolução do peso</h2><p>Peso em kg por data de pesagem${p.pesoMeta ? " · linha tracejada = meta" : ""}</p></div></div>
         <div class="card__body"><div class="chart" id="grafico"></div></div>
@@ -712,6 +833,8 @@
       ${cardMedidas}
 
       ${cardEfeitos(p, r)}
+
+      ${cardVitais(p, r)}
 
       <section class="card">
         <div class="card__head"><div><h2>Histórico de pesagens</h2><p>${r.regsPeso.length} pesagem(ns)</p></div>
@@ -723,7 +846,7 @@
               <tbody>
                 ${hist.map(({ reg, variacao, total, semana }) => `
                   <tr>
-                    <td data-label="Data" class="num"><b>${fmtData(reg.data)}</b></td>
+                    <td data-label="Data" class="num"><b>${fmtData(reg.data)}</b>${reg.origem === "paciente" ? '<br><span class="tag tag--paciente">enviado pelo paciente</span>' : ""}</td>
                     <td data-label="Semana" class="num">Sem. ${semana}</td>
                     <td data-label="Peso" class="r num"><b>${kg(reg.peso)}</b></td>
                     <td data-label="Variação" class="r num">${perdaHtml(variacao)}</td>
@@ -751,13 +874,16 @@
         </div>
       </section>
 
-      ${p.observacoes || p.telefone || p.altura ? `
       <section class="card"><div class="card__head"><h2>Informações</h2></div>
         <div class="card__body stack">
+          <p>${p.consentimento
+            ? `<span class="badge badge--ok">Consentimento LGPD</span> <span class="muted">registrado em ${fmtData(p.consentimentoData)}${p.consentimentoPor ? " por " + esc(p.consentimentoPor) : ""}</span>`
+            : `<span class="badge badge--warn">Sem consentimento LGPD</span> <span class="muted">Peça a autorização ao paciente e marque em <b>Editar</b>.</span>`}</p>
+          ${Store.modo === "sheets" ? `<p><span class="muted">Link do paciente:</span> ${linkAtivo(p) ? `ativo até ${fmtData(p.linkExpira)}` : "não gerado ou vencido"}</p>` : ""}
           ${p.telefone ? `<p><span class="muted">Telefone:</span> ${esc(p.telefone)}</p>` : ""}
           ${p.altura ? `<p><span class="muted">Altura:</span> ${p.altura} cm${r.imc ? ` · <span class="muted">IMC atual:</span> ${nf1.format(r.imc)}` : ""}</p>` : ""}
           ${p.observacoes ? `<p style="white-space:pre-wrap">${esc(p.observacoes)}</p>` : ""}
-        </div></section>` : ""}`;
+        </div></section>`;
 
     graficoAtual = () => {
       desenharGrafico($("#grafico"), pontos, p.pesoMeta, "kg");
@@ -790,9 +916,211 @@
       </section>`;
   }
 
+  // Faixa de alertas clínicos e conquistas (ficha)
+  function faixaAlertas(p, r) {
+    if (!r.alertas.length && !r.marcos.length) return "";
+    const ultimo = r.marcos[r.marcos.length - 1];
+    return `<section class="faixa">
+      ${r.alertas.map((a) => `<span class="badge badge--${a.cls}">${esc(a.txt)}</span>`).join("")}
+      ${r.marcos.map((m) => `<span class="medalha medalha--sm" title="Atingiu ${esc(m.txt)} em ${fmtData(m.data)}">${esc(m.curto)} <small>${fmtCurta(m.data)}</small></span>`).join("")}
+      ${ultimo ? botaoWhats(p, "parabens", false, ultimo.id === "meta" ? "a sua meta de peso" : `${ultimo.curto} de perda do seu peso inicial`, "Enviar parabéns") : ""}
+    </section>`;
+  }
+
+  // Exames e sinais vitais (ficha e relatório)
+  function cardVitais(p, r, paraRelatorio = false) {
+    const usados = VITAIS.filter(({ k }) => r.vitais[k].n);
+    if (paraRelatorio && !usados.length) return "";
+    const lista = [...r.regsVitais].reverse();
+    return `
+      <section class="card">
+        <div class="card__head"><div><h2>Exames e sinais vitais</h2><p>Primeiro × último valor registrado</p></div>
+          ${paraRelatorio ? "" : `<button class="btn btn--ghost btn--sm" data-action="registrar-exames" data-id="${esc(p.id)}">${ICON.plus}Registrar exames</button>`}</div>
+        <div class="card__body stack">
+          ${!usados.length ? `<p class="muted">Nenhum exame registrado. Use a aba <b>Exames</b> ao registrar: pressão, glicemia, HbA1c, colesterol e triglicerídeos.</p>` : `
+          <div class="table-wrap"><table>
+            <thead><tr><th>Exame</th><th class="r">Primeiro</th><th class="r">Último</th><th class="r">Diferença</th></tr></thead>
+            <tbody>${usados.map(({ k, nome, un }) => {
+              const v = r.vitais[k];
+              const dif = v.n > 1 && v.primeiro != null && v.atual != null ? v.atual - v.primeiro : null;
+              return `<tr><td>${nome}</td><td class="r num">${fmtVital(k, v.primeiro)}</td>
+                <td class="r num">${fmtVital(k, v.atual)}${v.data ? `<br><small class="muted">${fmtData(v.data)}</small>` : ""}</td>
+                <td class="r num">${dif == null ? "—" : `<span class="${dif < 0 ? "loss" : dif > 0 ? "gain" : "muted"}">${dif > 0 ? "+" : dif < 0 ? "−" : ""}${k === "hba1c" ? nf1.format(Math.abs(dif)) : Math.round(Math.abs(dif))} ${un}</span>`}</td></tr>`;
+            }).join("")}</tbody>
+          </table></div>
+          <div class="table-wrap" style="margin:0 -20px"><table class="table-cards">
+            <thead><tr><th>Data</th><th class="r">Pressão</th><th class="r">Glicemia</th><th class="r">HbA1c</th><th class="r">Colesterol</th><th class="r">Triglic.</th>${paraRelatorio ? "" : "<th></th>"}</tr></thead>
+            <tbody>${lista.map((x) => `<tr>
+              <td data-label="Data" class="num c-full"><b>${fmtData(x.data)}</b></td>
+              <td data-label="Pressão" class="r num">${textoPA(x) || "—"}</td>
+              <td data-label="Glicemia" class="r num">${fmtVital("glicemia", x.glicemia)}</td>
+              <td data-label="HbA1c" class="r num">${fmtVital("hba1c", x.hba1c)}</td>
+              <td data-label="Colesterol" class="r num">${fmtVital("colesterol", x.colesterol)}</td>
+              <td data-label="Triglic." class="r num">${fmtVital("triglicerides", x.triglicerides)}</td>
+              ${paraRelatorio ? "" : `<td class="r"><button class="icon-btn" data-action="editar-registro" data-aba="exames" data-id="${esc(x.id)}" aria-label="Editar exames de ${fmtData(x.data)}">${ICON.edit}</button></td>`}
+            </tr>`).join("")}</tbody>
+          </table></div>`}
+        </div>
+      </section>`;
+  }
+
   // ---------------------------------------------------------
-  // Relatório do paciente (imprimir / salvar em PDF)
+  // Tela: Resultados da clínica (curva média de perda por semana)
   // ---------------------------------------------------------
+  const filtroResultados = { publico: "" };
+
+  function telaResultados() {
+    cabecalho("Resultados", "Perda média por semana de tratamento, com todos os pacientes alinhados pelo início", "");
+    const view = $("#view");
+    if (!Store.pacientes.length) { view.innerHTML = vazioInicial(); return; }
+    const publicos = atualizarListaPublicos();
+    const pacs = Store.pacientes.filter((p) => !filtroResultados.publico || p.publico === filtroResultados.publico);
+
+    // % perdido por paciente em cada semana (última pesagem da semana)
+    const porSemana = {};
+    const finais = [];
+    pacs.forEach((p) => {
+      if (!p.pesoInicial || !p.dataInicio) return;
+      const visto = {};
+      Store.registrosDe(p.id).filter((x) => x.peso != null).forEach((x) => {
+        const sem = Math.round(diasEntre(p.dataInicio, x.data) / 7);
+        if (sem < 0) return;
+        visto[sem] = ((p.pesoInicial - x.peso) / p.pesoInicial) * 100;
+      });
+      Object.entries(visto).forEach(([s, v]) => { (porSemana[s] ||= []).push(v); });
+      const sems = Object.keys(visto).map(Number);
+      if (sems.length) finais.push({ p, pct: visto[Math.max(...sems)], semanas: Math.max(...sems) });
+    });
+    const pontos = Object.entries(porSemana)
+      .map(([s, vals]) => ({ x: Number(s), y: vals.reduce((a, b) => a + b, 0) / vals.length, n: vals.length }))
+      .filter((pt) => pt.x > 0)
+      .sort((a, b) => a.x - b.x);
+    const pontosValidos = pontos.filter((pt) => pt.n >= 2 || pacs.length < 3);
+    const marcosSem = [4, 8, 12, 16, 24, 36, 52].map((s) => ({ s, pt: pontos.find((pt) => pt.x === s) })).filter((m) => m.pt);
+    const faixas = [5, 10, 15].map((m) => ({ m, n: finais.filter((f) => f.pct >= m).length }));
+
+    view.innerHTML = `
+      <div class="filters">
+        <select id="resPublico" aria-label="Filtrar por público">
+          <option value="">Todos os públicos</option>
+          ${publicos.map((p) => `<option ${p === filtroResultados.publico ? "selected" : ""}>${esc(p)}</option>`).join("")}
+        </select>
+        <span class="hint">${finais.length} paciente(s) com pesagens${Store.modo === "sheets" && !ehAdminNuvem() ? " · somente os seus" : ""}</span>
+      </div>
+
+      <section class="kpis">
+        ${faixas.map(({ m, n }) => `<div class="card kpi"><span>Perderam ${m}% ou mais</span><b>${n}</b><small>${finais.length ? Math.round((n / finais.length) * 100) + "% dos pacientes" : "—"}</small></div>`).join("")}
+        <div class="card kpi"><span>Perda média atual</span><b>${finais.length ? pct(finais.reduce((a, f) => a + f.pct, 0) / finais.length) : "—"}</b><small>na última pesagem de cada um</small></div>
+      </section>
+
+      <section class="card">
+        <div class="card__head"><div><h2>Curva média de perda de peso</h2><p>% do peso inicial perdido × semana de tratamento${pacs.length >= 3 ? " · semanas com 2 ou mais pacientes" : ""}</p></div></div>
+        <div class="card__body"><div class="chart" id="curva"></div></div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card__head"><div><h2>Marcos do tratamento</h2><p>Perda média em semanas de referência</p></div></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Semana</th><th class="r">Perda média</th><th class="r">Pacientes</th></tr></thead>
+            <tbody>${marcosSem.length ? marcosSem.map(({ s, pt }) => `<tr><td>Semana ${s}</td><td class="r num"><b>${pct(pt.y)}</b></td><td class="r num">${pt.n}</td></tr>`).join("")
+              : `<tr><td colspan="3" class="muted">Ainda não há pesagens nas semanas 4, 8, 12…</td></tr>`}</tbody>
+          </table></div>
+        </div>
+        <div class="card">
+          <div class="card__head"><div><h2>Ranking atual</h2><p>% perdido na última pesagem</p></div></div>
+          <div class="card__body"><div class="barras">${[...finais].sort((a, b) => b.pct - a.pct).slice(0, 10).map((f) => `
+            <a class="barra" href="#/paciente/${esc(f.p.id)}"><span>${esc(f.p.nome)}</span><div class="barra__trilho barra__trilho--bom"><i style="width:${Math.max(0, Math.min(100, (f.pct / 20) * 100))}%"></i></div><b class="num">${pct(f.pct)}</b></a>`).join("") || '<p class="muted">Sem pesagens.</p>'}
+          </div></div>
+        </div>
+      </section>`;
+
+    $("#resPublico").addEventListener("change", (e) => { filtroResultados.publico = e.target.value; telaResultados(); });
+    graficoAtual = () => desenharCurva($("#curva"), pontosValidos);
+    graficoAtual();
+  }
+
+  // Curva: x = semana, y = % perdido (uma série, com crosshair e tooltip)
+  function desenharCurva(el, pontos) {
+    if (!el) return;
+    if (pontos.length < 2) { el.innerHTML = `<div class="chart-empty">São necessárias pesagens em pelo menos duas semanas diferentes.</div>`; return; }
+    const W = Math.max(280, el.clientWidth), H = W < 520 ? 220 : 280;
+    const m = { l: 44, r: 20, t: 18, b: 30 };
+    const x0 = 0, x1 = Math.max(...pontos.map((p) => p.x));
+    let y1 = Math.max(5, Math.ceil(Math.max(...pontos.map((p) => p.y)) / 5) * 5);
+    const y0 = Math.min(0, Math.floor(Math.min(...pontos.map((p) => p.y))));
+    const x = (v) => m.l + ((v - x0) / (x1 - x0 || 1)) * (W - m.l - m.r);
+    const y = (v) => m.t + ((y1 - v) / (y1 - y0)) * (H - m.t - m.b);
+    const passo = y1 - y0 > 20 ? 10 : 5;
+    const ticksY = []; for (let v = Math.ceil(y0 / passo) * passo; v <= y1; v += passo) ticksY.push(v);
+    const passoX = x1 > 30 ? 8 : x1 > 12 ? 4 : 2;
+    const ticksX = []; for (let v = 0; v <= x1; v += passoX) ticksX.push(v);
+    const pts = [{ x: 0, y: 0 }, ...pontos].map((p) => [x(p.x), y(p.y)]);
+    const linha = pts.map((c, i) => (i ? "L" : "M") + c[0].toFixed(1) + " " + c[1].toFixed(1)).join("");
+    const ult = pontos[pontos.length - 1];
+    el.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Curva média de perda de peso: ${pct(ult.y)} na semana ${ult.x}">
+        <g class="grid">${ticksY.map((v) => `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/>`).join("")}</g>
+        <g class="axis">
+          ${ticksY.map((v) => `<text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`).join("")}
+          ${ticksX.map((v) => `<text x="${x(v)}" y="${H - 8}" text-anchor="middle">${v === 0 ? "início" : "sem " + v}</text>`).join("")}
+        </g>
+        <path class="area" d="${linha}L${x(ult.x).toFixed(1)} ${y(0)}L${x(0)} ${y(0)}Z"/>
+        <path class="line" d="${linha}"/>
+        ${pontos.length <= 60 ? pontos.map((p) => `<circle class="dot" cx="${x(p.x)}" cy="${y(p.y)}" r="4"/>`).join("") : ""}
+        <text x="${Math.min(x(ult.x), W - m.r)}" y="${y(ult.y) - 12}" text-anchor="end" style="fill:var(--text);font-size:12px;font-weight:600">${pct(ult.y)}</text>
+        <line class="cross" y1="${m.t}" y2="${H - m.b}"/><circle class="hot" r="6"/>
+        <rect class="hit" x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent"/>
+      </svg><div class="tooltip" role="status"></div>`;
+    const svg = $("svg", el), cross = $(".cross", el), hot = $(".hot", el), tip = $(".tooltip", el);
+    const mover = (ev) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((ev.clientX - box.left) / box.width) * W;
+      let i = 0;
+      pontos.forEach((p, j) => { if (Math.abs(x(p.x) - px) < Math.abs(x(pontos[i].x) - px)) i = j; });
+      const p = pontos[i], cx = x(p.x), cy = y(p.y);
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); hot.setAttribute("cx", cx); hot.setAttribute("cy", cy);
+      tip.innerHTML = `Semana ${p.x}<br><b>${pct(p.y)}</b> de perda média<br>${p.n} paciente(s)`;
+      tip.style.left = Math.max(70, Math.min(box.width - 70, (cx / W) * box.width)) + "px";
+      tip.style.top = (cy / H) * box.height + "px";
+      el.classList.add("is-hover");
+    };
+    const hit = $(".hit", el);
+    hit.addEventListener("pointermove", mover);
+    hit.addEventListener("pointerdown", mover);
+    hit.addEventListener("pointerleave", () => el.classList.remove("is-hover"));
+  }
+
+  // ---------------------------------------------------------
+  // Link pessoal do paciente (janela)
+  // ---------------------------------------------------------
+  let linkPacienteId = null;
+  function abrirLink(id) {
+    linkPacienteId = id;
+    const p = Store.paciente(id);
+    if (!p) return;
+    const ativo = linkAtivo(p);
+    $("#linkConteudo").innerHTML = ativo ? `
+      <p>Envie este link para <b>${esc(p.nome)}</b>. Por ele, o paciente informa peso, dose, cintura e como está se sentindo, <b>sem senha</b>. O link não mostra nenhum dado, só permite enviar.</p>
+      <label class="f"><span>Link pessoal (válido até ${fmtData(p.linkExpira)})</span><input id="linkUrl" readonly value="${esc(urlLinkPaciente(p))}" /></label>
+      <div class="row-btns">
+        <button class="btn btn--primary" data-action="copiar-link">Copiar link</button>
+        ${botaoWhats(p, "link", false, urlLinkPaciente(p), "Enviar pelo WhatsApp")}
+      </div>
+      <p class="hint">Os envios aparecem na ficha como <i>"enviado pelo paciente"</i> e no Painel, em <b>Enviados pelos pacientes</b>.</p>
+      <div class="row-btns" style="border-top:1px solid var(--line);padding-top:14px">
+        <button class="btn btn--ghost btn--sm" data-action="novo-link">Gerar novo link (o atual para de funcionar)</button>
+        <button class="btn btn--ghost btn--sm" data-action="desativar-link">Desativar link</button>
+      </div>` : `
+      <p>Gere um link pessoal para <b>${esc(p.nome)}</b> enviar o peso semanal, a dose aplicada, a cintura e os efeitos sentidos, sem precisar de senha.</p>
+      <ul class="steps-list">
+        <li>O link <b>só permite enviar</b>: não mostra peso, histórico nem dados de ninguém.</li>
+        <li>Vale por <b>120 dias</b>. Você pode desativar ou trocar a qualquer momento.</li>
+        <li>Limite de 6 envios por dia, e cada envio fica marcado como <i>"enviado pelo paciente"</i>.</li>
+      </ul>
+      <div class="row-btns"><button class="btn btn--primary" data-action="novo-link">Gerar link</button></div>`;
+    $("#dlgLink").showModal();
+  }
   function telaRelatorio(id) {
     const p = Store.paciente(id);
     if (!p) { telaPaciente(id); return; }
@@ -862,6 +1190,11 @@
           </table></div></section>
 
         ${cardEfeitos(p, r, true)}
+
+        ${cardVitais(p, r, true)}
+
+        ${r.marcos.length ? `<section class="card"><div class="card__head"><h2>Conquistas</h2></div><div class="card__body"><div class="faixa faixa--simples">
+          ${r.marcos.map((m) => `<span class="medalha medalha--sm">${esc(m.curto)} <small>${fmtData(m.data)}</small></span>`).join("")}</div></div></section>` : ""}
 
         ${p.observacoes ? `<section class="card"><div class="card__head"><h2>Observações</h2></div><div class="card__body"><p style="white-space:pre-wrap">${esc(p.observacoes)}</p></div></section>` : ""}
 
@@ -1224,14 +1557,16 @@
 
   function exportarPesagens() {
     const linhas = [["Paciente", "Público", "Data início", "Peso inicial (kg)", "Data", "Peso (kg)", "Dose (mg)", "Variação (kg)", "Total perdido (kg)",
-      ...MEDIDAS.map(({ nome }) => `${nome} (cm)`), "Efeitos", "Intensidade", "Observação"]];
+      ...MEDIDAS.map(({ nome }) => `${nome} (cm)`), "Efeitos", "Intensidade",
+      ...VITAIS.map(({ nome, un }) => `${nome} (${un})`), "Origem", "Observação"]];
     Store.pacientes.forEach((p) => {
       let ant = p.pesoInicial;
       Store.registrosDe(p.id).forEach((reg) => {
         const temPeso = reg.peso != null;
         linhas.push([p.nome, p.publico, fmtData(p.dataInicio), p.pesoInicial, fmtData(reg.data), reg.peso, reg.doseMg,
           temPeso && ant != null ? ant - reg.peso : null, temPeso ? p.pesoInicial - reg.peso : null,
-          ...MEDIDAS.map(({ k }) => reg[k]), listaEfeitos(reg).map(nomeEfeito).join(", "), INTENSIDADES[reg.intensidade] || "", reg.observacao]);
+          ...MEDIDAS.map(({ k }) => reg[k]), listaEfeitos(reg).map(nomeEfeito).join(", "), INTENSIDADES[reg.intensidade] || "",
+          ...VITAIS.map(({ k }) => reg[k]), reg.origem === "paciente" ? "Paciente (link)" : "Equipe", reg.observacao]);
         if (temPeso) ant = reg.peso;
       });
     });
@@ -1257,6 +1592,7 @@
       const r1 = (v) => Math.round(v * 10) / 10;
       const ini = { cintura: r1(peso * 1.02), abdomen: r1(peso * 1.1), quadril: r1(peso * 1.15), braco: r1(peso * 0.35), coxa: r1(peso * 0.6) };
       pacientes.push({ id, nome, telefone: "", publico, dataInicio: inicio, pesoInicial: peso, doseInicial: 2.5, pesoMeta: meta, altura, observacoes: "", ativo: true,
+        consentimento: k !== 4, consentimentoData: k !== 4 ? inicio : "", consentimentoPor: k !== 4 ? "Exemplo" : "",
         cinturaInicial: ini.cintura, abdomenInicial: ini.abdomen, quadrilInicial: ini.quadril, bracoInicial: ini.braco, coxaInicial: ini.coxa });
       let atual = peso;
       const ultimaSemana = k === 3 ? semanas - 2 : semanas; // um paciente atrasado
@@ -1271,7 +1607,11 @@
           : s === 5 ? { efeitos: "nausea,constipacao", intensidade: "moderado" }
           : k === 1 && s === semanas ? { efeitos: "vomito,nausea", intensidade: "intenso" }
           : {};
-        registros.push({ id: Store.uid() + k + "_" + s, pacienteId: id, data: addDias(inicio, 7 * s), peso: r1(atual), doseMg: dose, ...med, ...ef, observacao: s === 5 ? "Leve náusea nos 2 primeiros dias" : "" });
+        // exames a cada 8 semanas (melhora gradual), pressão a cada 4
+        const ex = s % 8 === 0 ? { glicemia: Math.round(118 - s * 1.2 - k), hba1c: r1(6.6 - s * 0.05), colesterol: Math.round(215 - s * 1.5), triglicerides: Math.round(190 - s * 3) } : {};
+        const pa = s % 4 === 0 ? { paSis: Math.round(138 - s * 0.6), paDia: Math.round(88 - s * 0.3) } : {};
+        registros.push({ id: Store.uid() + k + "_" + s, pacienteId: id, data: addDias(inicio, 7 * s), peso: r1(atual), doseMg: dose, ...med, ...ef, ...ex, ...pa,
+          origem: k === 0 && s === ultimaSemana ? "paciente" : "", observacao: s === 5 ? "Leve náusea nos 2 primeiros dias" : "" });
       }
     });
     return { pacientes, registros };
@@ -1294,6 +1634,7 @@
     });
     f.elements.dataInicio.value = isoParaBr(v.dataInicio);
     f.elements.ativo.value = String(v.ativo !== false);
+    f.elements.consentimento.checked = !!v.consentimento;
 
     // Responsável: só o admin escolhe/transfere; a equipe sempre fica com os próprios pacientes
     const admin = ehAdminNuvem();
@@ -1334,6 +1675,7 @@
     const dados = Object.fromEntries(new FormData(f));
     dados.dataInicio = brParaIso(dados.dataInicio);
     dados.ativo = dados.ativo === "true";
+    dados.consentimento = f.elements.consentimento.checked;
     const novo = !dados.id;
     const p = await executar(() => Store.salvarPaciente(dados), novo ? "Paciente cadastrado" : "Paciente atualizado");
     $("#dlgPaciente").close();
@@ -1365,10 +1707,11 @@
     const marcados = listaEfeitos(reg);
     $$("#efeitosChecks input", f).forEach((c) => { c.checked = marcados.includes(c.value); });
     f.elements.intensidade.value = reg ? reg.intensidade || "" : "";
+    VITAIS.forEach(({ k }) => { f.elements[k].value = reg ? reg[k] ?? "" : ""; });
     if (reg) f.elements.doseMg.value = reg.doseMg ?? "";
-    else if (pacienteId && aba !== "medidas") f.elements.doseMg.value = resumo(Store.paciente(pacienteId)).doseAtual ?? "";
+    else if (pacienteId && aba !== "medidas" && aba !== "exames") f.elements.doseMg.value = resumo(Store.paciente(pacienteId)).doseAtual ?? "";
     $("#dlgRegistroTitle").textContent = reg ? "Editar registro"
-      : aba === "medidas" ? "Registrar medidas" : aba === "efeitos" ? "Registrar efeitos" : "Registrar pesagem";
+      : { medidas: "Registrar medidas", efeitos: "Registrar efeitos", exames: "Registrar exames" }[aba] || "Registrar pesagem";
 
     mostrarAba(f, aba);
     dicaRegistro();
@@ -1376,12 +1719,15 @@
     $("#dlgRegistro").showModal();
     setTimeout(() => (!pacienteId ? f.elements.pacienteId
       : aba === "medidas" ? f.elements.cintura
-      : aba === "efeitos" ? $("#efeitosChecks input", f) : f.elements.peso).focus(), 50);
+      : aba === "efeitos" ? $("#efeitosChecks input", f)
+      : aba === "exames" ? f.elements.paSis : f.elements.peso).focus(), 50);
   }
 
-  // Caixas de seleção dos efeitos (montadas uma vez)
+  // Caixas de seleção dos efeitos e campos de exames (montados uma vez)
   $("#efeitosChecks").innerHTML = EFEITOS.map(({ k, nome }) =>
     `<label class="check${k === "esquecida" ? " check--alerta" : ""}"><input type="checkbox" value="${k}" /><span>${nome}</span></label>`).join("");
+  $("#vitaisCampos").innerHTML = VITAIS.map(({ k, nome, un, min, max, step }) =>
+    `<label class="f"><span>${nome} (${un})</span><input type="number" name="${k}" min="${min}" max="${max}" step="${step}" inputmode="decimal" /></label>`).join("");
 
   function chipsDose() {
     const f = $("#formRegistro");
@@ -1449,12 +1795,19 @@
     const efeitos = $$("#efeitosChecks input:checked", f).map((c) => c.value).join(",");
     const intensidade = efeitos ? f.elements.intensidade.value : "";
 
-    // Peso é obrigatório, exceto quando o registro tem só medidas corporais e/ou efeitos
+    const vitais = {};
+    VITAIS.forEach(({ k }) => { vitais[k] = numOuNull(f.elements[k].value); });
+    const temVital = VITAIS.some(({ k }) => vitais[k] != null);
+    const vitInvalido = VITAIS.find(({ k }) => !f.elements[k].checkValidity());
+    if (vitInvalido) { mostrarAba(f, "exames"); marcar(vitInvalido.k, false); toast(`Valor de ${vitInvalido.nome.toLowerCase()} fora do intervalo esperado (${vitInvalido.min} a ${vitInvalido.max}).`, "error"); return; }
+    if ((vitais.paSis == null) !== (vitais.paDia == null)) { mostrarAba(f, "exames"); toast("Informe a pressão completa: sistólica e diastólica.", "error"); return; }
+
+    // Peso é obrigatório, exceto quando o registro tem só medidas, efeitos ou exames
     const pesoVazio = f.elements.peso.value === "";
-    if ((pesoVazio && !temMedida && !efeitos) || (!pesoVazio && !f.elements.peso.checkValidity())) {
+    if ((pesoVazio && !temMedida && !efeitos && !temVital) || (!pesoVazio && !f.elements.peso.checkValidity())) {
       mostrarAba(f, "dados");
       marcar("peso", false);
-      toast(pesoVazio ? "Informe o peso, uma medida corporal ou um efeito." : "Peso fora do intervalo esperado.", "error");
+      toast(pesoVazio ? "Informe o peso, uma medida, um efeito ou um exame." : "Peso fora do intervalo esperado.", "error");
       return;
     }
 
@@ -1465,6 +1818,7 @@
       peso: pesoVazio ? null : Number(f.elements.peso.value),
       doseMg: f.elements.doseMg.value === "" ? null : Number(f.elements.doseMg.value),
       ...medidas,
+      ...vitais,
       efeitos,
       intensidade,
       observacao: f.elements.observacao.value.trim(),
@@ -1499,6 +1853,28 @@
       case "registrar": abrirRegistro({ pacienteId: id }); break;
       case "registrar-medidas": abrirRegistro({ pacienteId: id, aba: "medidas" }); break;
       case "registrar-efeitos": abrirRegistro({ pacienteId: id, aba: "efeitos" }); break;
+      case "registrar-exames": abrirRegistro({ pacienteId: id, aba: "exames" }); break;
+      case "link-paciente": abrirLink(id); break;
+      case "novo-link":
+      case "desativar-link": {
+        const p = Store.paciente(linkPacienteId);
+        if (!p) break;
+        if (linkAtivo(p) && !(await confirmar(action === "novo-link" ? "Gerar novo link?" : "Desativar link?",
+          "O link atual deixará de funcionar imediatamente. Se o paciente já o recebeu, ele não conseguirá mais enviar por ele.",
+          action === "novo-link" ? "Gerar novo" : "Desativar"))) { abrirLink(p.id); break; }
+        try {
+          await executar(() => Store.definirLinkPaciente(p.id, action === "novo-link"), action === "novo-link" ? "Link gerado" : "Link desativado");
+        } catch { break; }
+        abrirLink(p.id);
+        if (location.hash.startsWith("#/paciente/")) render();
+        break;
+      }
+      case "copiar-link": {
+        const inp = $("#linkUrl");
+        try { await navigator.clipboard.writeText(inp.value); toast("Link copiado"); }
+        catch { inp.select(); document.execCommand && document.execCommand("copy"); toast("Link selecionado: use Ctrl+C para copiar"); }
+        break;
+      }
       case "imprimir": window.print(); break;
       case "recarregar-historico": carregarHistorico(); break;
       case "backup-agora":
@@ -1964,6 +2340,7 @@
       case "pacientes": telaPacientes(); break;
       case "paciente": telaPaciente(decodeURIComponent(param || "")); break;
       case "relatorio": telaRelatorio(decodeURIComponent(param || "")); break;
+      case "resultados": telaResultados(); break;
       case "registrar": telaRegistrar(); break;
       case "config": telaConfig(); break;
       default: telaPainel();
@@ -1972,6 +2349,11 @@
 
   window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); $("#view").focus({ preventScroll: true }); });
   window.addEventListener("resize", debounce(() => graficoAtual && graficoAtual(), 200));
+  // App instalável (ícone na tela inicial, tela cheia). Só no site publicado (https).
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  }
+
   // Redesenha os gráficos na largura da folha ao imprimir (e volta depois)
   window.addEventListener("beforeprint", () => graficoAtual && graficoAtual());
   window.addEventListener("afterprint", () => graficoAtual && graficoAtual());
