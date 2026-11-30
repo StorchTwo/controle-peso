@@ -66,6 +66,9 @@ svg { display: block; }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 8px; }
 .brand__mark { width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; flex-shrink: 0; }
 .brand__mark svg { width: 22px; }
+.brand__logo { width: 40px; height: 40px; border-radius: 12px; background: #fff; border: 1px solid var(--line); object-fit: cover; flex-shrink: 0; display: block; }
+.auth__brand .brand__logo { width: 64px; height: 64px; border-radius: 18px; }
+.envio__topo .brand__logo { width: 48px; height: 48px; border-radius: 14px; }
 .brand b { display: block; font-size: 15px; }
 .brand small { color: var(--muted); font-size: 12px; }
 
