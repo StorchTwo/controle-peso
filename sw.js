@@ -1,8 +1,8 @@
 // Service worker: permite instalar como app e abrir a tela mesmo com internet instável.
 // Estratégia "rede primeiro": sempre tenta a versão mais nova; usa a cópia só se estiver sem internet.
 // Dados de pacientes NUNCA são guardados aqui (as chamadas à planilha vão para outro domínio e não são interceptadas).
-const CACHE = "controle-peso-v11";
-const ARQUIVOS = ["./", "./index.html", "./css/style.css", "./js/store.js", "./js/app.js", "./manifest.webmanifest", "./icones/icone-192.png"];
+const CACHE = "controle-peso-v12";
+const ARQUIVOS = ["./", "./index.html", "./css/style.css", "./js/store.js", "./js/app.js", "./manifest.webmanifest", "./icones/icone-192.png", "./icones/logo.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
