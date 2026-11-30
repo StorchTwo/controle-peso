@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=5" />
+  <link rel="stylesheet" href="css/style.css?v=8" />
 </head>
 <body class="is-locked">
   <!-- Tela de login -->
@@ -175,6 +175,7 @@
         <div class="tabs tabs--inline" role="tablist" aria-label="Seções da pesagem">
           <button type="button" role="tab" data-tab="dados" aria-selected="true">Peso e dose</button>
           <button type="button" role="tab" data-tab="medidas" aria-selected="false">Medidas corporais</button>
+          <button type="button" role="tab" data-tab="efeitos" aria-selected="false">Efeitos</button>
         </div>
         <div class="grid-form" data-panel="dados" role="tabpanel">
           <label class="f"><span>Peso (kg) *</span><input type="number" name="peso" step="0.1" min="20" max="400" inputmode="decimal" placeholder="Opcional se só medidas" /></label>
@@ -189,6 +190,18 @@
           <label class="f"><span>Quadril (cm)</span><input type="number" name="quadril" step="0.1" min="30" max="250" inputmode="decimal" /></label>
           <label class="f"><span>Braço (cm)</span><input type="number" name="braco" step="0.1" min="10" max="100" inputmode="decimal" /></label>
           <label class="f"><span>Coxa (cm)</span><input type="number" name="coxa" step="0.1" min="20" max="150" inputmode="decimal" /></label>
+        </div>
+        <div class="grid-form" data-panel="efeitos" role="tabpanel" hidden>
+          <p class="hint f--full">Marque o que o paciente relatou desde a última aplicação.</p>
+          <div class="f f--full checks" id="efeitosChecks" role="group" aria-label="Efeitos colaterais relatados"></div>
+          <label class="f f--full"><span>Intensidade geral</span>
+            <select name="intensidade">
+              <option value="">—</option>
+              <option value="leve">Leve: não atrapalhou a rotina</option>
+              <option value="moderado">Moderado: atrapalhou um pouco</option>
+              <option value="intenso">Intenso: precisou parar atividades ou procurar ajuda</option>
+            </select>
+          </label>
         </div>
         <p class="hint" id="registroHint" style="margin-top:14px"></p>
       </div>
@@ -276,7 +289,7 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="loading" id="loading" hidden><span class="spinner"></span></div>
 
-  <script src="js/store.js?v=7"></script>
-  <script src="js/app.js?v=7"></script>
+  <script src="js/store.js?v=8"></script>
+  <script src="js/app.js?v=8"></script>
 </body>
 </html>
