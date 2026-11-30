@@ -4,11 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icones/icone-192.png" />
+  <link rel="apple-touch-icon" href="icones/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Controle de Peso" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Controle Semanal de Peso — Tirzepatida</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=8" />
+  <link rel="stylesheet" href="css/style.css?v=9" />
 </head>
 <body class="is-locked">
   <!-- Tela de login -->
@@ -69,6 +76,10 @@
         <a href="#/pacientes" data-route="pacientes">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7"/><path d="M16 4a4 4 0 0 1 0 8M22 21c0-3-2-6-5-6.8"/></svg>
           <span>Pacientes</span>
+        </a>
+        <a href="#/resultados" data-route="resultados" class="so-desktop">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16"/><path d="m7 15 4-4 3 3 5-6"/></svg>
+          <span>Resultados</span>
         </a>
         <button type="button" class="menu__add" data-action="novo-paciente" aria-label="Novo paciente">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -137,6 +148,8 @@
         <label class="f"><span>Situação</span>
           <select name="ativo"><option value="true">Ativo</option><option value="false">Inativo / encerrado</option></select>
         </label>
+        <label class="f f--full check check--lgpd"><input type="checkbox" name="consentimento" />
+          <span><b>Paciente autorizou o uso dos dados</b> (peso, medidas, exames e medicação) para o acompanhamento, conforme a LGPD. A data e quem registrou ficam salvos.</span></label>
         <label class="f f--full" id="campoResponsavel" hidden><span>Responsável (quem acompanha este paciente)</span>
           <select name="responsavelId"></select>
         </label>
@@ -176,6 +189,7 @@
           <button type="button" role="tab" data-tab="dados" aria-selected="true">Peso e dose</button>
           <button type="button" role="tab" data-tab="medidas" aria-selected="false">Medidas corporais</button>
           <button type="button" role="tab" data-tab="efeitos" aria-selected="false">Efeitos</button>
+          <button type="button" role="tab" data-tab="exames" aria-selected="false">Exames</button>
         </div>
         <div class="grid-form" data-panel="dados" role="tabpanel">
           <label class="f"><span>Peso (kg) *</span><input type="number" name="peso" step="0.1" min="20" max="400" inputmode="decimal" placeholder="Opcional se só medidas" /></label>
@@ -203,6 +217,10 @@
             </select>
           </label>
         </div>
+        <div class="grid-form" data-panel="exames" role="tabpanel" hidden>
+          <p class="hint f--full">Sinais vitais e exames laboratoriais desta data. Todos são opcionais.</p>
+          <div class="f--full grid-form" id="vitaisCampos" style="gap:14px"></div>
+        </div>
         <p class="hint" id="registroHint" style="margin-top:14px"></p>
       </div>
       <footer class="modal__foot">
@@ -224,6 +242,17 @@
         <button value="ok" class="btn btn--danger" id="confirmOk">Excluir</button>
       </footer>
     </form>
+  </dialog>
+
+  <!-- Modal: link pessoal do paciente -->
+  <dialog class="modal" id="dlgLink" aria-labelledby="dlgLinkTitle">
+    <div class="modal__box">
+      <header class="modal__head">
+        <h2 id="dlgLinkTitle">Link do paciente</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+      </header>
+      <div class="modal__body stack" id="linkConteudo"></div>
+    </div>
   </dialog>
 
   <!-- Modal: trocar senha -->
@@ -289,7 +318,7 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="loading" id="loading" hidden><span class="spinner"></span></div>
 
-  <script src="js/store.js?v=8"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/store.js?v=9"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>
