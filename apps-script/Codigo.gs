@@ -156,6 +156,8 @@ function doPost(e) {
           apagarOnde_('registros', function (o) { return String(o.id) === String(p.id); });
           return resposta_({ ok: true });
         }
+        case 'importar':
+          return resposta_({ ok: true, data: importar_(ses, p.pacientes || [], p.registros || []) });
         case 'replaceAll':
           exigirAdmin_(ses);
           substituir_('pacientes', p.pacientes || []);
@@ -349,6 +351,45 @@ function salvarPaciente_(ses, p) {
   }
   gravar_('pacientes', p);
   return { id: p.id, responsavelId: p.responsavelId };
+}
+
+/**
+ * Importa dados antigos salvos no navegador (modo local) SEM apagar nada da planilha.
+ * Pacientes novos ficam sob responsabilidade de quem importou; ids já existentes são ignorados.
+ */
+function importar_(ses, pacientes, registros) {
+  const existentesP = {};
+  ler_('pacientes').forEach(function (x) { existentesP[String(x.id)] = x; });
+  const existentesR = {};
+  ler_('registros').forEach(function (x) { existentesR[String(x.id)] = true; });
+
+  const novosP = [];
+  const permitidos = {};
+  pacientes.forEach(function (pac) {
+    if (!pac || !pac.id) return;
+    const ex = existentesP[String(pac.id)];
+    if (ex) {
+      if (ehAdmin_(ses) || String(ex.responsavelId) === String(ses.id)) permitidos[String(pac.id)] = true;
+      return;
+    }
+    pac.responsavelId = ses.id;
+    novosP.push(pac);
+    permitidos[String(pac.id)] = true;
+  });
+  const novosR = registros.filter(function (r) {
+    return r && r.id && permitidos[String(r.pacienteId)] && !existentesR[String(r.id)];
+  });
+  anexar_('pacientes', novosP);
+  anexar_('registros', novosR);
+  return { pacientes: novosP.length, registros: novosR.length };
+}
+
+function anexar_(chave, lista) {
+  if (!lista.length) return;
+  const def = ABAS[chave];
+  const aba = obterAba_(chave);
+  const linhas = lista.map(function (o) { return linha_(def, o); });
+  aba.getRange(aba.getLastRow() + 1, 1, linhas.length, def.colunas.length).setNumberFormat('@').setValues(linhas);
 }
 
 function exigirAdmin_(ses) {
