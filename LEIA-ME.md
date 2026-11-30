@@ -93,6 +93,22 @@ Para acessar de fora da sua rede, publique a pasta `controle-peso` gratuitamente
 - **Relatório do paciente:** o botão **Relatório** na ficha abre uma página pronta para **imprimir ou salvar em PDF**, com dados, gráficos, medidas, registros e efeitos.
 - **Backup automático (admin):** toda segunda-feira, por volta das 3h, o sistema faz uma cópia da planilha na pasta *Controle de Peso - Backups* do seu Google Drive e mantém as 8 mais recentes. Para ativar, execute `instalarBackup` uma vez no Apps Script. Em **Ajustes**, você vê o último backup e pode fazer um na hora.
 - **Histórico de alterações (admin):** em **Ajustes**, mostra quem entrou, cadastrou, editou ou excluiu algo, e quando.
+- **Alertas clínicos automáticos** (em *Atenção clínica* e na ficha):
+  - **Perda rápida:** mais de 1,5 kg por semana ou mais de 2% do peso por semana.
+  - **Platô:** menos de 0,5 kg em 3 semanas.
+  - **Ganho:** 1 kg ou mais na última pesagem.
+  - **Sem registro:** mais de 21 dias sem nenhum registro.
+- **Conquistas:** marcos de 5%, 10%, 15% e 20% de perda e da meta de peso, com botão de **parabéns** pelo WhatsApp. O painel mostra as conquistas dos últimos 21 dias.
+- **Resultados** (menu lateral ou botão no painel): curva média de perda por semana de tratamento, com todos os pacientes alinhados pelo início.
+  - Mostra quantos perderam 5%, 10% ou 15% e a perda média nas semanas 4, 8, 12…
+  - Dá para filtrar por público. A equipe vê só os próprios pacientes, e o admin vê todos.
+- **Exames e sinais vitais:** na aba **Exames** do registro: pressão arterial, glicemia de jejum, HbA1c, colesterol total e triglicerídeos. A ficha e o relatório mostram o primeiro e o último valor.
+- **Consentimento LGPD:** caixa no cadastro do paciente. O servidor grava a data e quem registrou, e a ficha avisa quando falta.
+- **Link do paciente** (só com a planilha): na ficha, o botão **Link do paciente** gera um link pessoal para o paciente enviar peso, dose, cintura e efeitos pelo celular, **sem senha**.
+  - O link **só permite enviar**: não mostra nenhum dado.
+  - Vale por 120 dias, aceita até 6 envios por dia e pode ser desativado ou trocado a qualquer momento.
+  - O que o paciente envia aparece como *"enviado pelo paciente"* e no painel, em **Enviados pelos pacientes**.
+- **App no celular:** o sistema pode ser instalado com ícone próprio e abre em tela cheia. No Android/Chrome, use **⋮ → Instalar app** ou **Adicionar à tela inicial**. No iPhone/Safari, use **Compartilhar → Adicionar à Tela de Início**.
 - **Datas:** sempre no formato brasileiro **dd/mm/aaaa**. Digite só os números, que as barras entram sozinhas, ou use o botão 📅.
 - **Pesagem da semana:** registra peso e dose de vários pacientes em sequência, para uma mesma data.
 - **Situação automática:** *Em dia* (até 7 dias desde a última pesagem), *Pendente* (8 a 14 dias) ou *Atrasado* (mais de 14 dias).
