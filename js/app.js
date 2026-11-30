@@ -374,7 +374,15 @@
   // ---------------------------------------------------------
   // Tela: Pacientes
   // ---------------------------------------------------------
-  const filtro = { busca: "", publico: "", status: "ativos", ordem: "nome" };
+  const filtro = { busca: "", publico: "", status: "ativos", ordem: "nome", responsavel: "" };
+
+  // Admin (modo planilha) vê todos os pacientes e de quem cada um é
+  const ehAdminNuvem = () => Store.modo === "sheets" && !!Store.usuario && Store.usuario.perfil === "admin";
+  function nomeResponsavel(id) {
+    if (!id) return "Sem responsável";
+    const u = usuariosCache.find((x) => x.id === id);
+    return u ? u.nome : "Usuário removido";
+  }
 
   function telaPacientes() {
     cabecalho("Pacientes", "", `<button class="btn btn--primary btn--hide-sm" data-action="novo-paciente">${ICON.plus}Novo paciente</button>`);
@@ -401,15 +409,21 @@
           <option value="ultima">Ordem: pesagem mais antiga</option>
           <option value="inicio">Ordem: início mais recente</option>
         </select>
+        ${ehAdminNuvem() ? `
+        <select id="fResp" aria-label="Filtrar por responsável">
+          <option value="">Todos os responsáveis</option>
+          ${[...usuariosCache].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).map((u) => `<option value="${esc(u.id)}" ${u.id === filtro.responsavel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}
+          <option value="__sem" ${filtro.responsavel === "__sem" ? "selected" : ""}>Sem responsável</option>
+        </select>` : ""}
       </div>
       <div class="card" id="listaPacientes"></div>`;
 
     $("#fStatus").value = filtro.status;
     $("#fOrdem").value = filtro.ordem;
     $("#fBusca").addEventListener("input", debounce((e) => { filtro.busca = e.target.value; listaPacientes(); }));
-    ["fPublico", "fStatus", "fOrdem"].forEach((id) =>
+    ["fPublico", "fStatus", "fOrdem", "fResp"].filter((id) => $("#" + id)).forEach((id) =>
       $("#" + id).addEventListener("change", (e) => {
-        filtro[{ fPublico: "publico", fStatus: "status", fOrdem: "ordem" }[id]] = e.target.value;
+        filtro[{ fPublico: "publico", fStatus: "status", fOrdem: "ordem", fResp: "responsavel" }[id]] = e.target.value;
         listaPacientes();
       })
     );
@@ -421,6 +435,10 @@
     let linhas = Store.pacientes.map((p) => ({ p, r: resumo(p) })).filter(({ p, r }) => {
       if (termo && !(p.nome.toLowerCase().includes(termo) || p.telefone.replace(/\D/g, "").includes(termo.replace(/\D/g, "") || "§"))) return false;
       if (filtro.publico && p.publico !== filtro.publico) return false;
+      if (ehAdminNuvem() && filtro.responsavel) {
+        const semDono = !p.responsavelId || !usuariosCache.some((u) => u.id === p.responsavelId);
+        if (filtro.responsavel === "__sem" ? !semDono : p.responsavelId !== filtro.responsavel) return false;
+      }
       if (filtro.status === "ativos" && !p.ativo) return false;
       if (filtro.status === "inativos" && p.ativo) return false;
       if (filtro.status === "pendentes" && !["warn", "late"].includes(r.status.cls)) return false;
@@ -435,6 +453,7 @@
     };
     linhas.sort(ord[filtro.ordem]);
 
+    const admin = ehAdminNuvem();
     const el = $("#listaPacientes");
     if (!linhas.length) {
       el.innerHTML = `<div class="empty"><h3>Nenhum paciente encontrado</h3><p>Ajuste a busca ou os filtros.</p></div>`;
@@ -451,7 +470,7 @@
           <tbody>
             ${linhas.map(({ p, r }) => `
               <tr class="clickable" data-href="#/paciente/${esc(p.id)}" tabindex="0">
-                <td class="c-full"><div class="person"><span class="avatar">${esc(iniciais(p.nome))}</span><div><b>${esc(p.nome)}</b><small>${p.publico ? esc(p.publico) : "—"}${p.telefone ? " · " + esc(p.telefone) : ""}</small></div></div></td>
+                <td class="c-full"><div class="person"><span class="avatar">${esc(iniciais(p.nome))}</span><div><b>${esc(p.nome)}</b><small>${p.publico ? esc(p.publico) : "—"}${p.telefone ? " · " + esc(p.telefone) : ""}${admin ? " · Resp.: " + esc(nomeResponsavel(p.responsavelId)) : ""}</small></div></div></td>
                 <td data-label="Início" class="num">${fmtData(p.dataInicio)}<br><small class="muted">${r.semanas} sem.</small></td>
                 <td data-label="Peso inicial" class="r num">${kg(p.pesoInicial)}</td>
                 <td data-label="Peso atual" class="r num"><b>${kg(r.pesoAtual)}</b></td>
@@ -482,7 +501,7 @@
 
     cabecalho(
       p.nome,
-      `<a href="#/pacientes">← Pacientes</a>${p.publico ? " · " + esc(p.publico) : ""}`,
+      `<a href="#/pacientes">← Pacientes</a>${p.publico ? " · " + esc(p.publico) : ""}${ehAdminNuvem() ? " · Responsável: " + esc(nomeResponsavel(p.responsavelId)) : ""}`,
       `<button class="btn btn--primary" data-action="registrar" data-id="${esc(p.id)}">${ICON.scale}Registrar pesagem</button>
        <button class="btn btn--ghost btn--hide-sm" data-action="registrar-medidas" data-id="${esc(p.id)}">${ICON.ruler}Medidas</button>
        <button class="btn btn--ghost" data-action="editar-paciente" data-id="${esc(p.id)}">${ICON.edit}<span class="btn--hide-sm">Editar</span></button>
@@ -982,6 +1001,20 @@
     });
     f.elements.dataInicio.value = isoParaBr(v.dataInicio);
     f.elements.ativo.value = String(v.ativo !== false);
+
+    // Responsável: só o admin escolhe/transfere; a equipe sempre fica com os próprios pacientes
+    const admin = ehAdminNuvem();
+    const sel = f.elements.responsavelId;
+    $("#campoResponsavel").hidden = !admin;
+    sel.disabled = !admin;
+    if (admin) {
+      const atual = p ? p.responsavelId : Store.usuario.id;
+      const opcoes = usuariosCache.filter((u) => u.ativo || u.id === atual).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+      const conhecido = opcoes.some((u) => u.id === atual);
+      sel.innerHTML = (conhecido ? "" : `<option value="">Sem responsável</option>`) +
+        opcoes.map((u) => `<option value="${esc(u.id)}">${esc(u.nome)}${u.perfil === "admin" ? " (admin)" : ""}</option>`).join("");
+      sel.value = conhecido ? atual : "";
+    }
     mostrarAba(f, aba);
     dlg.showModal();
     setTimeout(() => (aba === "medidas" ? f.elements.cinturaInicial : f.elements.nome).focus(), 50);
@@ -1203,7 +1236,7 @@
       case "editar-usuario": abrirUsuario(id); break;
       case "excluir-usuario": {
         const alvo = usuariosCache.find((x) => x.id === id);
-        if (alvo && (await confirmar("Excluir usuário?", `${alvo.nome} (${alvo.usuario}) perderá o acesso. Para bloquear temporariamente, edite e marque como Bloqueado.`))) {
+        if (alvo && (await confirmar("Excluir usuário?", `${alvo.nome} (${alvo.usuario}) perderá o acesso. Os pacientes dele ficam visíveis só para administradores até você transferi-los (Editar paciente → Responsável). Para bloquear temporariamente, edite e marque como Bloqueado.`))) {
           await executar(() => Store.excluirUsuario(id), "Usuário excluído");
           carregarUsuarios();
         }
@@ -1461,7 +1494,7 @@
     $("#authPainel").hidden = true;
     $("#authCfg").hidden = false;
     $("#authCfgBtn").parentElement.hidden = true;
-    $("#authCfg").elements.url.value = c.url;
+    $("#authCfg").elements.url.value = c.url || Store.urlPadrao;
     atualizarCfgAuth();
     authMsg("");
   }
@@ -1494,6 +1527,10 @@
     $("#loading").hidden = false;
     try {
       await Store.carregar();
+      usuariosCache = [];
+      if (ehAdminNuvem()) {
+        try { usuariosCache = await Store.listarUsuarios(); } catch { /* nomes dos responsáveis são só exibição */ }
+      }
     } finally {
       $("#loading").hidden = true;
     }
